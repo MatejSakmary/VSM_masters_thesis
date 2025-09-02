@@ -1,0 +1,31 @@
+\begin{algorithm}
+\begin{small}
+\DontPrintSemicolon
+\SetArgSty{relax}
+\SetKw{In}{in}
+\SetKw{Is}{is}
+\SetKw{Not}{not}
+\Begin{
+    \While{\Not ShouldExit()}{
+        \tcp{Switch scene if requested}
+        SwitchScene()\;
+        \tcp{Call all pre-render methods}
+        PreRenderUpdate()\;
+        \tcp{Update UI}
+        UIUpdate()\;
+        \tcp{Render the scene, either with OpenGL or the current raytracer}
+        Render()\;
+        \tcp{Call all post-render methods}
+        PostRenderUpdate()\;
+        \tcp{Render UI elements}
+        RenderUI()\;
+        \tcp{Swap window buffers to display rendered scene}
+        SwapBuffers()\;
+        \tcp{Process input events}
+        PollEvents()\;
+    }
+}
+\caption{Main application loop}
+\label{ALG:app-loop}
+\end{small}
+\end{algorithm}

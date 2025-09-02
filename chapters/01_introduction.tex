@@ -1,0 +1,53 @@
+\chapter{Introduction}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{figures/final_screenshots/Sun_Temple_02.png}
+    \caption[Showcase picture obtained by my method]{
+        Image rendered using my application.
+    }
+\end{figure}
+Shadows are one of the most important aspects of a three-dimensional scene.
+By providing visual queues on shapes and the relative positions of objects, they define how the scene is perceived and interpreted.
+Calculating and storing visibility, which is at the core of each shadowing solution, remains a challenging problem.
+Even though recent advancements in hardware technology make ray tracing a promising direction, shadow mapping remains a standard and widely used technique for solving visibility queries.
+
+Despite that, current shadow mapping techniques still suffer from artifacts caused by insufficient shadow map resolution.
+Increasing resolution to alleviate these issues quickly becomes impractical due to memory consumption and hardware limitations.
+These issues are further accentuated if multiple light sources are considered, each requiring one or more separate shadow maps.
+Even when we ignore the memory consumption issues, naively rendering all shadow maps becomes prohibitive due to the sheer cost of rasterizing the scene for each shadow map.
+
+Although many current techniques reduce issues caused by insufficient resolution, the fundamental compromise between shadow quality and memory cost remains.
+It is common for rendering engines to provide several options for shadows, each with their own set of trade-offs.
+For example, screen-space ray tracing~\cite{mcguire2014efficient} can be used in addition to shadow mapping implementations.
+This is done to achieve sharper and more detailed contact shadows.
+Specialized techniques are often used for different light sources, further complicating the implementation.
+
+In Section~\ref{chap:Virtual Shadow Maps}, I start by discussing the current solutions to the problems outlined above and their shortcomings.
+This is followed by the description of the scene and geometry representation in my implementation.
+A section describing the virtualization concepts in more detail follows.
+Finally, this chapter provides an overview of the entire algorithm.
+In the next chapter, I provide a description of the implementation of the described method.
+The Individual steps are discussed in detail, including the necessary optimizations, allowing for real-time framerates.
+The following chapter describes the results I was able to achieve using my technique.
+Here, I also discuss and analyze the performance of the method.
+In the last chapter, I conclude the work and offer promising directions for further research.
+
+\section{Goals}\label{sec:goals}
+
+The goal of this work was to develop a technique capable of efficiently storing and rendering a large number of shadow maps.
+The technique needs to be unified and should not require any additional methods to provide consistent shadows at all ranges and in all scenarios.
+This means that this technique should be general enough to allow rendering of shadows from various light source types.
+It should also not rely on any offline baking.
+A part of the goal is to provide shadows, which can be applied to highly dynamic scenes.
+As such, the technique should be able to handle and represent shadows for moving, appearing, or disappearing objects.
+
+The technique should be fast and efficient enough to run on consumer hardware.
+Further, since the main target of real-time shadows are games, the technique should be fast enough to be combined with many different aspects that go into rendering a game. 
+Due to this, the performance of the technique needs to be roughly consistent and independent of the specific viewing conditions.
+The memory required to store the shadow maps also needs to be bounded and within the bounds present on modern hardware.
+
+Finally, it should be possible to use the shadow maps from this technique for other effects often present in real-time applications.
+That is, it should allow for rendering of shadows in volumetric effects such as fog.
+It should also be possible to store shadows of volumetric effects themselves.
+For example, the technique should be able to represent shadows cast by clouds on the underlying terrain.

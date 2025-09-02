@@ -1,0 +1,863 @@
+\chapter{Implementation}\label{implementation}
+
+In this chapter, I will describe the implementation details of the solution proposed in the previous chapter.
+The technique was integrated into an open source research framework called Timberdoodle~\cite{Timberdoodle}.
+Because of this, our solution was developed using the C++ language, using the Vulkan API to interact with the GPU.
+All shaders were implemented using the Slang~\cite{Slang} shading language.
+
+\section{Virtualization Setup}
+
+I will start by describing the virtualization data structures that are the basis of the solution.
+These are utilized throughout most of the steps of the algorithm, and as such need to be described first.
+It is important to note that not all details regarding virtualization will be described in this section.
+Specific parts will be explained later in the chapter, once the appropriate context has been laid out.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{figures/VPT_entry_format.png}
+    \caption[VPT entry format]{
+        Format of a single VPT entry.
+        Blue and green bits store the coordinates of the backing page in the PPT, if one is allocated.
+        The grey bits are unused in our implementation.
+        Finally the Red bits hold the meta information about the VPT entry.
+    }
+    \label{fig:VPT_entry_format}
+\end{figure}
+
+\subsection{Virtual Page Texture}
+
+The VPT represents the virtualized shadow map and contains meta-data entries for each page described in the previous chapter.
+To represent it, I use a single 32 bit unsigned int texture.
+The resolution is given by the as:
+\begin{equation}
+    Resolution_{VPT} = \frac{Virtual\ resolution}{Page \ resolution}.
+\end{equation}
+The structure of each VPT entry can be seen in Figure~\ref{fig:VPT_entry_format}.
+Each entry contains five meta-information bits:
+\begin{itemize}
+    \item \textbf{Allocated} - when set, the entry is backed by a physical page.
+    \item \textbf{AllocReq} - when set, the entry is requesting allocation.
+    \item \textbf{AllocFail} - when set, the allocation for this entry failed.
+    \item \textbf{Dirty} - when set, this page will need to be redrawn this frame.
+    \item \textbf{Visible} - when set, this page will be sampled and requires backing.
+\end{itemize}
+
+Each entry also contains the coordinates for the physical page texture when the page is allocated.
+I utilize only 16 bits to store this information, leaving some bits unused.
+This limits the size of the PPT to only contain $256\times256$ pages, which is sufficient in my case.
+If the need for larger PPT would arise, the unused bits could be used to extend the addressable range.
+
+Directional lights utilize Clipmap levels, which have a set resolution and thus require a VPT per level.
+However, for point lights and spotlights, the mipchain of the VPT can be utilized to store all levels at once.
+To avoid wasting memory by allocating mip levels for directional VPTs, I store the VPTs in two array textures.
+The first is used for all directional light sources, while the second is shared for point lights and spot lights.
+
+Dynamically reallocating resources during the execution of the application often causes expensive copies frame stutters.
+Because of this, in GPU-based approaches, it is common that all textures are allocated once during the start phase of the application.
+They are allocated for the worst-case specified by the application.
+I follow this principle and allocate VPTs for a set number of light sources.
+In my implementation, this number is modifiable, but only during the compilation of the application itself.
+The actual amount of shadowcasting lights can change throughout the runtime of the application, however, it cannot exceed the worst-case boundary.
+The storage layout of all VPTs can be seen in Figure~\ref{fig:VPT_array_layout}.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/VPT_arrays.png}
+    \caption[VPT array layout]{
+        The layout of VPTs in my implementation.
+        On the left we see the array of VPTs for directional lights.
+        Each Clipmap level, denoted as different colors, is represented by a separate array layer.
+        The Clipmap levels of individual directional lights are tightly packed in this array.
+        Point lights and spotlights occupy the second array shown on the right.
+        The individual levels, denoted as different colors, are represented by levels in the mipchain of the VPT.
+        Each point light is represented by six faces, each stored as a single VPT.
+        After all point lights, I tightly pack VPTs for spotlights.
+        Each spotlight requires only a single VPT.
+    }
+    \label{fig:VPT_array_layout}
+\end{figure}
+
+\subsection{Physical Page and Meta Memory Textures}
+
+The PPT represents the memory pool, or shared storage, which is used to back individual virtual entries.
+In my implementation I use a single 32 bit floating point channel texture.
+Because of implementation details that will be described later, meta-information for each page in the physical texture also needs to be stored.
+In order to do this, I utilize a second texture, which I call the Meta-Memory Texture (MMT).
+Similarly to a VPT, the resolution is given by the resolution of the PPT divided by the page resolution.
+In contrast to the VPT, I require a bit more space to store all necessary information.
+Because of this the format is a single channel 64 bit unsigned integer.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/MMT_entry_format.png}
+    \caption[MMT entry format]{
+        Format of a single MMT entry.
+        Similarly to the VPT, the entries in red store the meta information about the page.
+        Blue and greed bits store the coordinates of the backed page in the corresponding VPT.
+        The yellow bits represent either the Clipmap level or the mip level, depending on the type of light.
+        Finally the teal bits are used to represent the offset of the corresponding VPT in the array of VPTs.
+    }
+    \label{fig:MMT_entry_format}
+\end{figure}
+
+The MMT is essentially a mirror double of the VPT.
+The structure of a single entry can be seen in Figure~\ref{fig:MMT_entry_format}.
+Just like with VPT, each entry contains meta-information about the state of the underlying physical page:
+\begin{itemize}
+    \item \textbf{Allocated} - when set, this memory is backing a VPT entry.
+    \item \textbf{Visible} - when set, this memory is backing a visible VPT page.
+    \item \textbf{PointSpot} - when set, this memory is backing a spotlight or point light VPT entry.
+\end{itemize}
+
+Additionally, every entry contains the complete coordinates required to access the backed VPT entry.
+Using the \textit{PointSpot} bit, the appropriate VPT array is selected.
+The process of determining the offset in the array of VPTs differs slightly depending on the type of light.
+For directional lights, the directional light index is used first to determine the 0th Clipmap level of the given light.
+To this, the clip level number is added, which obtains the correct array layer.
+Point lights and spotlights store the offset into the array directly.
+The bits used to represent the Clipmap level are used to represent the target mip level of the given VPT.
+With this, there is a double link between the VPT entries and backing PPT pages.
+This is especially useful because I often need to perform two types of traversal.
+I wish to both iterate over memory to resolve backed VPT entries and scan the VPT to find backing pages.
+
+\section{Toroidal Addressing}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/Toroidal_addressing_world.png}
+    \caption[Toroidal addressing in world]{
+        Left to right shows three consecutive frames in which the frustum of one of the Clipmap levels snaps to another position.
+        The top row displays the covered world space area.
+        In gray is the frustum of the previous camera position.
+        In green are pages that were cached by the original frustum.
+        Yellow, blue and red denote the pages that are covered by the new frustum.
+        Hatched are the pages that are no longer covered by the new frustum.
+        The middle row shows the mapping of the new pages.
+        Finally, the bottom row shows how the state of the VPT after the mapping has been performed.
+    }
+    \label{fig:Toroidal_addressing_world}
+\end{figure}
+As discussed earlier, the usage of Clipmaps demands a special addressing scheme in order to support caching.
+Whenever the camera representing the virtual Clipmap level snaps to another location, new pages at the edge of the new region need to be allocated. 
+Similarly, the pages previously representing locations that are not covered by the updated frustum can be freed.
+This can be seen in Figure\ref{fig:Toroidal_addressing_world}.
+Without this mapping scheme, I would need to copy and shuffle the entries in the VPT each time the light frustum moves.
+This requires storing a per-Clipmap level offset of the respective light matrix position from the origin.
+
+\import{listings/}{virtual_coordinates_to_wrapped_coordinates.tex}
+
+This comes at the cost of more complicated addressing of the VPT.
+Now I need to distinguish between virtual coordinates and what I call wrapped coordinates.
+When determining which page a world position belongs to, I need to proceed in two steps.
+First, the virtual coordinates need to be obtained by projecting the position by the light matrix.
+Second, these coordinates need to be transformed into wrapped coordinates.
+The wrapped coordinates can then be used to look up the corresponding VPT entry.
+Listing~\ref{lst:virtual_to_wrapped} shows the function used to perform the mapping from virtual to wrapped coordinates.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/Caching_camera_movement_issues.png}
+    \caption[Issues with caching and camera movement]{
+        Demonstration of issues caused by caching and camera movement.
+        The light camera of each Clipmap level follows the main camera.
+        In the left image two pages, denoted in purple, get rendered and cached.
+        The following shadow test determines the sample is shadowed because the distance in the shadow map is closer than the projected world position.
+        In the right image, the main camera moves closer to the rock and the Clipmap camera follows.
+        The shadow test erroneously uses the new camera and determines the sample is no longer in shadow.
+        This is because the world position is not projected into the camera with which the cached page was drawn.
+    }
+    \label{fig:Caching_camera_movement_issues}
+\end{figure}
+The last issue I would like to discuss occurs when sampling a cached page.
+To know if a position in the world is shadowed, it first needs to be projected into the shadow map.
+Then it is compared with the value stored in the shadow map to determine visibility.
+Because the light camera matrix changes between frames, it can be different from the camera with which the page was drawn.
+If I were to use the current matrix of the Clipmap level to project the world position, I would get invalid results. 
+This is demonstrated in Figure~\ref{fig:Caching_camera_movement_issues}.
+
+To alleviate these issues, I introduce another texture that is paired with each VPT.
+I use this texture to store and reconstruct the view matrix with which each page was drawn.
+The entire matrix does not need to be stored as the only thing that changes between frames is the position of the camera. 
+I can store only the elements which change with changing camera position, which are the three floating point values in the last row of the matrix.
+Unfortunately, there is nearly no hardware support for three channel 32 bit floating point textures, so I must resort to four channel texture instead.
+Because this texture has the same resolution as the VPT, combining them together would also be a viable approach.
+The first channel would be used to store the VPT information and the last three would be used to store the offset.
+In the end, I decided to keep these separate to reduce bandwidth and increase cache coherency while sampling the VPT.
+This is because sampling the VPT is needed in many steps of our algorithm while sampling the offset happens only during the shading stage.
+
+% ==========================================================================================================
+% ==========================================================================================================
+% ==========================================================================================================
+
+\section{Page Invalidation}
+
+The algorithm begins by freeing cached pages that no longer contain valid data.
+This is done first so that the allocation step can immediately reuse the freed memory to back new pages.
+There are two primary mechanisms that can cause pages that have cached data to become stale.
+The first, discussed in the previous section, is by means of toroidal addressing.
+When a page is located outside of the current light frustum, it must be freed as it cannot no longer be addressed.
+The second is caused by a dynamic object intersection.
+Whenever the world area covered by a page contains a dynamic object, the data need to be updated to represent the new state of this object.
+
+\subsection{Toroidal Invalidation}
+
+I will start by describing the toroidal invalidation.
+However, before any pages need to be invalidated, the light camera for all Clipmap levels needs to be updated.
+This is the only step that is performed on the CPU and will be described in the next part.
+
+\subsubsection{Light Camera Update}
+
+To preserve correct caching, the camera of each Clipmap level needs to snap to the next position in page-sized increments.
+Because the pages sizes differ across individual levels, the update of camera for each Clipmap level must be done separately.
+While the view matrix of the clip-level camera changes, the projection remains the same for the entire run-time of the application.
+The projection matrix is thus calculated at the startup of the application once, and then only reused.
+Directional light sources utilize orthographic projection.
+As described in the previous chapter, each Clipmap level covers twice the world area of the previous level.
+The orthographic projection is then given by the clipmap level and the size of the zeroth level in world space.
+
+The first step in determining the view matrix is to project the target position into the default view space.
+This view space is shared by all clip-level cameras that belong to the same light.
+It is given by a view matrix that is centered at the origin of the world coordinate system looking in the direction of the light source.
+\begin{equation}
+        \mathbf{p_{def}} = V_{def} \mathbf{p_{t}}
+\end{equation}
+Following this, I project the position in the default view space by the clip-level projection matrix to obtain the target position in normalized device coordinates.
+\begin{equation}
+    \mathbf{p_{NDC}} = P_{clip} \mathbf{p_{def}}
+\end{equation}
+
+Next, I calculate the NDC size of a single VSM page. 
+\begin{equation}
+    s = \frac{VSM_{page \ resolution}}{VSM_{texture \ resolution}}
+\end{equation}
+
+And use it to scale the projected position.
+
+\begin{equation}
+    \mathbf{p_{scaled}} = \frac{\mathbf{p_{NDC}}}{s}
+\end{equation}
+
+This gives the position in the NDC space normalized to the size of the page.
+Finally, I take the ceil of this to arrive at the position that is aligned to the page grid.
+\begin{equation}
+    \mathbf{p_{align\_scaled}} = \lceil \mathbf{p_{scaled}} \rceil
+\end{equation}
+    
+The page-aligned world position of the clip level is then obtained by unprojecting from this space.
+
+\begin{equation}
+    \begin{split}
+        \mathbf{p_{align\_scaled}} &= (\mathbf{p_{scaled}}[1], \mathbf{p_{scaled}}[2], \mathbf{p_{NDC}}[3]) \\
+        \mathbf{p_{align}} &= \mathbf{p_{align\_scaled} * s} \\
+        \mathbf{p_{align\_world}} &= (P_{clip} V_{def})^{-1} \mathbf{p_{align}}
+    \end{split}
+\end{equation}
+
+This position is then offset by the height $h$ at which the light should be above the target position.
+The offset is calculated along the normalized light direction $d_{light}$ to preserve page alignment.
+\begin{equation}
+    \mathbf{p_{final}} = \mathbf{p_{align\_world}} + h * -\mathbf{d_{light}}
+\end{equation}
+
+\subsubsection{Invalidation}
+
+Using the aligned page positions $p_{align\_scaled}$ from the previous and current frames, I calculate an offset per Clipmap level.
+This offset denotes the change in pages in the position of each Clipmap level.
+To free pages invalidated by this offset, I perform a single compute dispatch mapping one thread to each entry in every VPT table.
+The shader checks whether the given entry falls within the invalidation bounds, converts virtual coordinates into wrapped coordinates, and frees the page if needed.
+If a page needs to be freed, it needs to be freed both in the VPT as well as in the PPT.
+Before the VPT entry is reset, the information that it stores is used to calculate the coordinates of the appropriate PPT entry.
+These coordinates are then used to reset the appropriate entry in the MMT.
+Listing~\ref{lst:wrapped_invalidation} shows the code of the compute shader.
+Notice that in addition to invalidating wrapped pages, whenever the sun moves, all pages are invalidated.
+
+\import{listings/}{wrapped_invalidation.tex}
+
+\subsection{Dynamic Object Invalidation}
+
+Once the wrapped pages have been invalidated, I perform invalidation caused by dynamic objects.
+For these purposes, I utilize the dynamic mesh drawlist prepared when parsing the scene graph at the start of the frame.
+Before invalidating the pages, I first need to find the pages that are overleaped by the dynamic meshes.
+This is done by rasterizing the axis-aligned bounding box of each mesh.
+To rasterize a bounding box into the VPT of a given light, all corners of the bounding box are first projected by the corresponding light matrix.
+This gives the corners in the normalized device coordinates of the light.
+Then I calculate a Min-Max rectangle that bounds all points in the NDC. 
+Following this, I convert the min-max bounds into a range of intersected pages.
+Finally, I iterate over this range and free every intersected page.
+
+To perform the entire invalidation, once again, I dispatch a single compute shader.
+One logical mapping would be to dispatch a single thread per VPT per dynamic object.
+That is, every thread gets a single dynamic object and a single VPT into which this object should be rasterized.
+While this works, I found that this approach struggles with having a few outliers, which greatly slow the execution of this step.
+These outliers happen when a dynamic object intersects a larger part, or potentially the whole VPT.
+A single thread then has to iterate over all pages in a VPT, freeing every single one, which is very expensive.
+
+To avoid outliers, for the purpose of this step, I split every VPT into a set of sections.
+I still launch a thread per dynamic object; however, instead of each thread having a single VPT to iterate over, it only iterates over a single section in the VPT.
+This increases both the amount of work and the number of threads that end up being launched.
+Previously, one dynamic object would cause dispatch equal to the number of VPTs.
+With this new mapping, one dynamic object causes a dispatch equal to the number of VPTs multiplied by the number of sections into which every VPT is split.
+The increased work comes from rasterizing a single bounding box multiple times into the same VPT.
+However, this approach is still faster than that initially suggested.
+This is because it limits the number of iterations that a single thread executes, which is the expensive part.
+
+\section{Page Marking}
+
+After freeing invalid pages, I move to marking the pages that will be required in this frame.
+First, the world-space footprint of each pixel needs to be calculated.
+To obtain a footprint for a single pixel, its four corners need to be projected into the world.
+For these purposes, I use the depth rendered from the main camera.
+The inverse of the view-projection matrix is used to reconstruct the world space position from the depth and uvs of the pixel.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/Footprint_reconstruction.png}
+    \caption[Reconstruction of a world-space footprint]{
+        Incorrect and correct process of world-space footprint reconstruction.
+        The pixel I wish to reconstruct the footprint for is marked in blue.
+        Left part of the image demonstrates footprint reconstruction utilizing the same depth.
+        This produces incorrect result with regards to the original geometry shown in red.
+        The right part of the image shows the process of reconstructing a normal plane in green, and intersecting it with four rays.
+        This obtains a footprint that more closely approximates the original surface.
+    }
+    \label{fig:footpring_reconstruction}
+\end{figure}
+
+Unfortunately, I cannot use the same depth to unproject all four corners of the pixel.
+I am trying to reconstruct the original world-space surface from the depth information. 
+Using the same depth instead reconstructs a plane that is facing towards the camera. 
+This is not good enough when my goal is to determine the footprint, which can be greatly deformed by the slope of the original surface.
+Instead, I use the depth and uvs corresponding to the center of the pixel to reconstruct a single world space position.
+At this position, I construct a plane angled according to the normal of the surface at that position.
+This normal is sampled from a texture that is rendered along with the depth texture.
+Finally, to obtain the footprint, I shoot four rays and intersect them with the constructed plane.
+Each ray originates at the main camera position and intersects one of the corners of the pixel.
+This process can be seen in Figure~\ref{fig:footpring_reconstruction}.
+
+Once I obtain the world-space footprint, I can use it to determine the footprint of the original pixel in each shadow map.
+For directional light sources, this can be done directly in world space.
+The orthographic projection is defined by providing the world space size the frustum should span.
+From this I can calculate the world space size of each texel in the world.
+Once I know this, I can immediately determine the number of shadow map texels the world-space footprint covers.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/Marking_from_fooptrint.png}
+    \caption[Marking a page from footprint]{
+        Visualization of the marking process for a single spot light.
+        The world-space pixel footprint, shown in green, is projected into the uv space of the light.
+        This gives the uv footprint, shown in blue which is then bounded by a rectangle shown in red.
+        The width $T_W$ and height $T_H$ are then used to obtain the correct mip level of the VPT shown on right.
+        Finally a page corresponding to the uvs of the center of the bounding rectangle is marked.
+        This page is shown in gray.
+    }
+    \label{fig:marking_from_footprint}
+\end{figure}
+
+Spotlights and point lights utilize perspective projection and as such cannot determine the footprint directly from world space.
+This makes marking the requested pages much more expensive.
+The marking can no longer be performed in view space and the footprint needs to be fully projected into shadowmap space.
+The footprint is then given as the bounding rectangle of these projected corners.
+Lastly, from the footprint I calculate the desired clip or mip level.
+This is given by the following formula:
+\begin{equation}
+    \mathrm{level} = \mathrm{max}\left(\Bigl\lceil \log_2\left(max(T_W, T_H)\right)\Bigr\rceil, 0\right)
+\end{equation}
+\newpage
+
+Where $T_W$ and $T_H$ are the width and height of the footprint in texels.
+Once the level is obtained, the page corresponding to the uv coordinates at center of the footprint is marked.
+This process can be seen in figure~\ref{fig:marking_from_footprint}.
+As already mentioned before, point lights are represented as a cubemap emulated by six spotlights.
+Because of this, the cubemap face needs to be manually determined first before the marking process can begin.
+This makes the marking process for point lights the most expensive one.
+
+\subsection{Processing Marked Page}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/Processing_marked_page.png}
+    \caption[Processing of a marked page]{
+        Flowchart depicting processing of a single marked page.
+        The process starts with atomically setting the \textbf{AllocReq} and \textbf{Visible} bits.
+        This operation returns the previous state of the page entry which is used in the following logic.
+        If a thread is first to set the \textbf{AllocReq} bit for an unallocated page, it will insert the allocation request.
+        Similarly, if a thread is first to set the \textbf{Visible} bit for an allocated page, it will mark the corresponding MMT entry as visible.
+    }
+    \label{fig:processing_marked_page}
+\end{figure}
+Once a marked page has been identified, it needs to be processed.
+How a page is processed is determined by its current state.
+A marked page that is already allocated needs to be flagged as visible.
+In addition, the MMT entry backing the page also needs to be flagged so that the state remains consistent.
+Marked pages that are not currently allocated need to perform an allocation request.
+An allocation is requested by appending a request to a dedicated buffer.
+The request itself is represented by four integers that can fully identify the respective VPT page.
+That is, the allocation request holds the $x$ and $y$ coordinates of the page, the array layer index of the VPT, the mip level of the VPT in case the page belongs to a point light or spotlight.
+
+To mark required pages for all pixels, I again utilize a single compute shader dispatch.
+I launch a single thread to process a single pixel.
+This ensures that all pixels are marked in parallel; however, this unfortunately introduces issues.
+Multiple pixels can mark the same page.
+An unallocated page marked by multiple pixels would result in the same request being inserted multiple times.
+This would both waste space and complicate further processing as these duplicates would need to be removed.
+Instead, all allocation requests should be unique and present only once.
+
+To achieve this, I utilize atomic operations in combination with two status bits stored in each VPT entry.
+Every time I am processing a marked page, I start by using an \textit{InterlockedOr} operation to set the entries' \textbf{AllocReq} and \textbf{Visible} bits.
+In addition to setting these bits, the \textit{InterlockedOr} operation also returns the previous value of the entry.
+I use this to determine if this thread is the first to mark this page.
+If the thread is first, it can safely insert an allocation request, knowing that it will be unique.
+All other threads will see the \textbf{AllocReq} bit as already set and thus will not insert additional requests.
+The same mechanism is used to mark the MMT entry as visible when a page is allocated.
+While marking the MMT as visible multiple times would not produce any issues, it still saves bandwidth and thus increases efficiency of the shader.
+Figure~\ref{fig:processing_marked_page} shows the complete process as a flow diagram.
+
+\subsection{Light Culling}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.7\textwidth]{figures/Light_grid.png}
+    \caption[World light grid slice]{
+        A simple example of a single slice of a light grid.
+        Each cell holds a bitmask which represents influence of individual light sources.
+        When a light source affects a cell the bit corresponding to its index is set.
+    }
+    \label{fig:light_grid}
+\end{figure}
+The cost of the marking step increases linearly with the number of lights that should be marked.
+This is mainly due to the number of projections that need to be performed.
+The number of projections can be reduced by calculating the world-space footprint once and reusing it for all lights.
+However, the same cannot be done to obtain the footprint in the shadowmap space for point lights and spotlights.
+The footprint for each of these lights needs to be obtained individually, without the possibility of reusing the computation.
+Because spotlights and point lights make up the majority of light sources in typical scenes, this issue needs to be addressed.
+
+Nothing can be done about the fact that I need to project into each light individually.
+However, when a given light is determined to have no influence on a specified world position, the marking process for that light can be skipped entirely.
+This is called light culling, and it plays a fundamental role in the efficiency of the marking step.
+
+To determine which lights affect a given world position, I employ a world-space grid.
+Each cell of this grid contains a 256-wide bitmask where each bit corresponds to a single light source.
+A set bit at the index $i$ means that the cell is influenced by the $i$-th light source.
+This grid is centered around the main camera and is updated at the beginning of each frame.
+The implementation of the grid update process was already present in the framework and was not developed by me.
+Only point light and spotlight indices are present in the grid, as directional lights have infinitely large influence, and thus would always be present in each cell of the grid.
+
+In the marking shader, I first mark all directional light sources.
+Following this, I use the world space position of the center of the pixel to find the corresponding cell in the light grid.
+Then I extract all the sources of light that affect the cell and perform a marking pass for each one.
+The maximum amount of lights that need to be marked per pixel is no longer given by the total amount of lights in the scene.
+Instead, it is given by the number of lights that affect the same pixel.
+Due to the largely local influence of spot and point light sources, this number is much lower.
+A simplified example of a light grid slice can be seen in Figure~\ref{fig:light_grid}.
+
+\newpage
+\subsection{Scalarization}
+
+Preventing duplicate operations with \textbf{AllocReq} and \textbf{Visible} bits make the marking process much more efficient.
+That said, atomic operations are still very expensive, especially when large numbers of threads mark the same page.
+Because threads process pixels that are spatially coherent, there is a high probability that they mark the same page.
+This means that while only a few atomic marking operations might be required, the operation still needs to be performed multiple times, once for each thread.
+To reduce the number of these operations, I utilize a concept called execution scalarization.
+Scalarization is a process that takes advantage of specific properties of the GPU hardware.
+A full analysis of GPU architecture is outside of the scope of this work; however, for completeness, I provide a brief explanation of the key concepts in the following paragraphs.
+
+Individual threads on a GPU are scheduled in small groups called warps on NVIDIA and wavefronts on AMD.
+For the rest of this section, I will utilize the naming by NVIDIA and thus refer to these groups as warps.
+Threads within a single warp typically execute the code in a lockstep.
+This means that all threads execute the same code at any given time, which is also called a single instruction multiple threads model (SIMT).
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/Scalarization_visualization.png}
+    \caption[Shader scalarization visualization]{
+        Scalarization of a single warp with eight threads.
+        To evaluate every thread needs an individual entry stored in global memory.
+        On the left is the usual approach, where each thread fetches required entry and stores it in unique registers.
+        Following this all threads evaluate the function simultaneously.
+        On the right is scalarized version of this process.
+        Each entry is only fetched once into registers that can now be shared by all threads withing the warp.
+        The function is then evaluated once for each entry.
+        A thread is active only when its corresponding entry is currently being processed.
+    }
+    \label{fig:scalarization_visualization}
+\end{figure}
+Whenever two parts of a warp disagree on the code that should be executed, the warp is said to be diverging.
+This typically occurs when threads within a warp evaluate a conditional statement differently, leading to different execution paths.
+In such a case, both code paths will be evaluated in sequence, with parts of the warp active only when the code corresponding to its path is being executed.
+Divergence also applies to data dependencies.
+Two threads in a warp may wish to load data from different offsets in a single buffer or from completely different buffers altogether.
+This increases the number of registers that need to be allocated by the compiler, which in turn hurts occupancy and limits the number of warps that execute at the same time.
+
+A second key property of warps that I would like to highlight is the highly efficient means of communication within a warp.
+Communication between arbitrary threads on the GPU is typically very problematic.
+It involves either writes to shared memory and expensive barriers, or atomic writes to global memory, which are even slower.
+Communication between threads in a single warp, however, is supported directly by hardware and is nowhere near as expensive as the above methods.
+
+Scalarization utilizes these to unify the code and data dependencies within a warp.
+The first step is to collect the number of permutations, that is, the number of unique execution paths or data points within a single warp.
+Instead of allowing divergent execution of a warp, the shader iterates over individual permutations, manually masking threads not belonging to the active invocation.
+At first sight, this might seem like the same thing that hardware does; however, there is a key difference.
+With this approach, the compiler knows that the entire warp will follow a unified path.
+This gives a much larger opportunity to optimize the code.
+Instead of having to allocate one register per thread to account for unique values across the entire warp, only a single register, shared by the entire warp, can be allocated.
+Furthermore, this improves the pattern of accessing values, allowing for a more efficient loading of these values from memory.
+It is important to note that the effectiveness is highly dependent on the number of permutations being small.
+For a large number of permutations, a scalarization loop will be executed many times with a low number of active threads in each iteration.
+Figure~\ref{fig:scalarization_visualization} visualizes a simple case of scalarization.
+
+In most cases, there will be a limited number of unique pages within a warp.
+This results in the same page being processed by multiple threads, increasing the contention of the atomic operation and slowing down the execution.
+Instead of each thread processing the marked page, the unique pages within a warp are identified.
+A single thread is then elected to process each unique page.
+The scalarized code can be seen in Listing~\ref{lst:scalarized_marking}.
+
+
+% ==========================================================================================================
+% ==========================================================================================================
+% ==========================================================================================================
+
+\section{Page Allocation}
+
+The page marking step produces the buffer that contains all unique allocation requests.
+This is consumed by the allocation step, which acquires the necessary pages from the PPT and assigns them to each allocation request.
+Additionally, it clears all newly allocated pages, removing data that have potentially been left by the previous allocation.
+To do this efficiently, page allocation is split into three steps, which will be described in the next sections.
+
+\import{listings/}{scalarized_marking.tex}
+
+\subsection{Classification}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/classification_scalarization.png}
+    \caption[Classification writeout scalarization visualization]{
+        Scalarization of the writeout step visualized on a single warp with eight threads.
+        Each thread holding value 1 in the first step wants to write out data into the buffer.
+        First, an exclusive sum of the threads that want to write out is performed.
+        Following this, the last thread reserves slots in the buffer for the entire warp.
+        Next, threads that are writing out use the exclusive sum to calculate the offset into the buffer.
+        Finally, once the offset is obtained, the write is performed.
+    }
+    \label{fig:classification_scalarization_visualization}
+\end{figure}
+The process begins by classifying PPT pages into three categories \textbf{Free pages}, \textbf{Allocated pages}, and \textbf{Cached pages}.
+As already described in a previous chapter, free pages are pages that currently do not back any VPT entry.
+In contrast, both cached and allocated pages are currently backing a VPT entry.
+The difference between those is that a cached page has not been marked as visible by the marking process.
+It can thus be reclaimed and the memory used to back another, currently visible and not allocated page.
+Allocated pages cannot be freed and as such their memory is effectively constant.
+Because of this, they are ignored by the later steps of the algorithm.
+
+The classification pass outputs two buffers, one containing free pages and one containing pages that are cached.
+During the marking pass, the visible bit is written for both the VPT and MMT entries.
+To classify all pages, only the MMT needs to be analyzed without the need to read individual VPTs.
+This is much more efficient, as the majority of the VPTs will contain unallocated entries.
+The classification is again performed by a single compute shader dispatch, which launches a single thread per MMT page.
+Every thread reads the corresponding MMT entry and determines the category into which this entry falls.
+If the entry corresponds to a cached or a free page, its coordinates are appended to the buffer of free or cached pages, respectively.
+
+Because all threads run in parallel, there will be multiple threads attempting to append information into the same buffer.
+Without synchronization, this would result in a data race, which would produce undefined results.
+To synchronize the writes to the buffers, I utilize an atomic version of the linear allocation scheme.
+Both buffers store a single counter that denotes the offset at which the buffer was last written.
+Each counter starts at the value of 0.
+Whenever a thread wishes to write to a buffer, it starts by atomically increasing the appropriate counter.
+The previously stored value, returned by the atomic addition, is now reserved by this thread.
+Finally, the thread writes its data into the reserved slot.
+
+This introduces a high atomic contention on the two counters, which in turn slows down the execution time.
+Similarly to the marking pass, communication within a wave is utilized to make this process more efficient.
+Instead of each thread attempting to reserve a slot, the number of threads in the warp that wish to reserve a spot in each buffer is counted.
+A single thread then executes the atomic operation and reserves slots for all threads.
+Each thread then determines the offset within the allocated window and writes the page information.
+The code for this is shown in Listing~\ref{lst:scalarized_classification} and Figure~\ref{fig:classification_scalarization_visualization} visualizes this process.
+
+
+\import{listings/}{scalarized_classification.tex}
+
+\subsection{Allocation}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/Allocation_indirect_dependencies.png}
+    \caption[Indirect dependencies within allocation step]{
+        Visualization of the dependencies of the allocate pages step.
+        The marking step is launched from the GPU just like the classfication part of the allocate pages.
+        As a last step of page classification, the number of allocation requests produced by the marking pass is used to fill indirect dispatch structures.
+        These are used to launch an appropriate number of threads for both the allocation as well as clearing of newly allocated pages.
+    }
+    \label{fig:allocation_indirect_dependencies}
+\end{figure}
+The allocation step performs a simple matching between the two buffers produced by the classification pass and the allocation request buffer.
+For this, I utilize another compute dispatch, launching one thread for one allocation request.
+The number of allocation requests is known only on the GPU.
+To avoid expensive read-back to the CPU memory, I employ indirect dispatch.
+The classification pass described above reads the number of allocation requests and fills out the indirect dispatch structure.
+In addition to filling out the indirect dispatch for the allocation, the classification also prepares the exact same structure for the clear pass that follows the allocation.
+This is visualized in Figure~\ref{fig:allocation_indirect_dependencies}.
+
+The counters of free and cached page buffers are used to partition the threads performing the allocation.
+This is done utilizing the thread index.
+All threads with an index smaller than the count of free pages allocate from the free page buffer.
+The rest of the threads use the same principle to allocate pages from the cached buffer.
+This ensures that cached pages are reallocated only when necessary.
+
+Whenever cached pages need to be reallocated, they need to be freed first.
+This process is the same as the one described for page invalidation.
+The MMT entry is used to look up the corresponding VPT page coordinates.
+These coordinates are used to free the previously owning VPT page before assigning the new owner.
+When there are not enough pages to satisfy all allocation requests, the \textbf{AllocFail} bit is set for those pages that did not obtain an allocation.
+The \textbf{Dirty} bit is set for all pages that have been successfully allocated.
+This process can be seen in Figure~\ref{fig:allocation_procedure}.
+
+
+\subsection{Clear}
+
+The last step of this stage is to clear all newly allocated pages.
+As already said, this is performed by an indirect compute shader dispatch.
+In contrast to the previous part, instead of dispatching a single thread per page, one allocation request is responsible for launching a group of threads.
+That is, for each allocation request, the number of threads equal to the number of pixels in each physical page are launched.
+All threads in this group read the allocation status of the corresponding page.
+When the allocation was successful, every thread clears a single pixel in the PPT.
+I again perform scalarization to fetch the allocation request and VPT entry only once per wave.
+The code of the shader performing the clear can be seen in Listing~\ref{lst:clear_pages}.
+
+\import{listings/}{page_clear.tex}
+
+
+% ==========================================================================================================
+% ==========================================================================================================
+% ==========================================================================================================
+
+\section{Page Drawing}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{figures/Allocation_proceedure.png}
+    \caption[The allocation procedure]{
+        Visualization of the dependencies of the allocate pages step.
+        The marking step is launched from the GPU just like the classfication part of the allocate pages.
+        As a last step of page classification, the number of allocation requests produced by the marking pass is used to fill indirect dispatch structures.
+        These are used to launch an appropriate number of threads for both the allocation as well as clearing of newly allocated pages.
+    }
+    \label{fig:allocation_procedure}
+\end{figure}
+
+The last phase of my algorithm populates newly allocated pages with depth data.
+To make this process efficient, I utilize mesh shaders.
+As mentioned during the scene description, the drawlists contain a list of mesh instances.
+However, mesh shaders require individual meshlets.
+This poses a significant challenge when scheduling work for the GPU.
+Due to the variable number of meshlets present in each mesh, I do not know how large the mesh shader dispatch should be.
+Because of this, the drawing starts with an additional drawlist expansion step.
+
+Once the dispatch size is known, processing of individual meshlets can begin.
+Doing this naively would quickly become prohibitive due to the sheer amount of geometry that needs to be processed.
+In order to maintain real-time frame rates, the geometry needs to be culled to decrease the load on the rasterization stages.
+The culling is performed hierarchically to eliminate large groups of non-visible or irrelevant objects early in the process, reducing the computational overhead of checking each individual element.
+
+\subsection{Drawlist Expansion}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/Po2_sorting.png}
+    \caption[Power of two mesh to meshlet expansion]{
+    The process of draw list flattening during work expansion for a single mesh instance.
+    First, the number of meshlets is read from the underlying mesh.
+    Following this, the lowest bit from the meshlet number is extracted.
+    A new entry, storing the index of this mesh, is created in a buffer corresponding to the index of the lowest bit.
+    This bit is then masked out and the same process is repeated iteratively, until the number of meshlets falls to zero.
+    }
+    \label{fig:power_of_two_sorting}
+\end{figure}
+
+Work expansion performs further flattening of the draw list, unwrapping meshes into a list of meshlet instances.
+Due to a relatively high number of meshlets present in a scene, this step is performed on the GPU.
+Storing every meshlet instance individually in a buffer would consume excessive memory, making it impractical for real-time applications.
+Additionally, processing them in a linear, unstructured manner would be computationally inefficient.
+To solve both of these issues, I utilize a data structure called the \textit{power of two buffers}.
+
+As the name suggests, this structure consists of a set of individual buffers.
+An entry in each buffer represents a set of meshlets belonging to an individual mesh.
+The number of meshlets represented by each entry is given by the buffer in which this entry is present.
+With an increasing buffer index, the number of meshlets represented by each entry doubles.
+This is where the "power of two" in the name comes from.
+That is, the first buffer represents single meshlets, the second buffer represents two meshlets, the third buffer represents four meshlets, and so on.
+
+The meshlet expansion is performed in a compute shader, where a thread maps to a single meshlet instance in the target drawlist.
+Every thread reads the number of meshlets the mesh instance contains and distributes them across corresponding buffers.
+This is done by looping over the number of meshlets, extracting the first low bit, and writing an entry to the buffer given by the index of this bit.
+Before continuing to the next iteration, this bit is masked out from the meshlet number.
+This process can be seen in Figure~\ref{fig:power_of_two_sorting}.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/Po2_dispatch_scheme.png}
+    \caption[Power of two dispatching scheme]{
+        The dispatch scheme for a single draw list seen at the top of the image.
+        For directional lights I launch a single thread for each entry for each VPT.
+        These share single power of two buffers.
+        For point and spot light, I launch one thread for each entry per VPT per Mip level.
+        Every mip level has its own power of two buffer, however these are shared across all point and spot lights.
+    }
+    \label{fig:power_of_two_dispatch_scheme}
+\end{figure}
+
+The process of sorting into power of two buffers greatly increases the processing speed and reduces the memory required to store expanded draw lists.
+That said, it still needs to account for the worst case.
+For example, I need to allocate enough space for a scenario where all meshes in a scene contain exactly sixteen meshlets.
+Because the majority of the scenes have the meshlet numbers somewhat uniformly distributed, this wastes some memory.
+This is normally not that severe, as the wasted memory is still marginal compared to storing meshlets individually.
+For VSMs, however, the scene is drawn potentially hundreds of times per frame.
+Creating a separate power of two buffers for each of these draws would amplify the wasted memory.
+
+To avoid this, I reuse the same power of two buffers for multiple draws.
+Because every power of two buffer expansion maps directly to a set of draw calls, this gives us the added benefit of dispatching fewer draw calls.
+There are slight differences in how individual light types are handled.
+As already described, every clip map of a directional light has the same resolution.
+I pack meshlets for all clip maps into a single meshlet list, resulting in a single indirect draw to render all clip maps at once.
+
+Spotlights and point lights, however, use a mipmap chain, which has varying resolution.
+Because of this, I unfortunately cannot reuse the same power of two buffers as individual draw calls are required for each resolution.
+In contrast to directional lights, however, a typical scene contains multiple point lights and spot lights.
+This allows me to expand meshes for non-directional lights by the desired resolution.
+Assuming the same virtual resolution, only $log_2(resolution)$ power of two buffers and draw calls are required to draw shadows for all non-directional lights.
+
+To make this work, the previous approach needs to be slightly modified.
+For work expansion, launching a single thread per mesh is no longer sufficient.
+Instead, for directional lights, a single thread per mesh per VPT is launched.
+For point lights and spotlights, a single thread per mesh per VPT per mip level of each VPT is launched.
+I also need to include additional information in the power of two entries themselves.
+In addition to storing the index of the respective mesh, the index of the VPT and, for non-directional light sources, the corresponding mip level need to be stored.
+The complete scheme of this process is shown in Figure~\ref{fig:power_of_two_dispatch_scheme}.
+
+Once a power of two buffer is prepared, it is used to dispatch a set of indirect draw calls.
+This is done by multiplying the number of entries in each buffer by the power of two it represents.
+A single task shader is launched for each meshlet in every buffer.
+After processing the meshlet, the task shader dispatches a group of mesh shaders.
+Finally, each mesh shader processes a subset of the meshlets' vertices and writes the resulting triangles.
+
+\subsection{Geometry Culling}
+
+Sharing the same power of two buffers reduces the number of draw calls but does not reduce the amount of processed geometry.
+To allow for highly detailed scenes with large amounts of geometry, culling needs to be utilized throughout the pipeline.
+The proposed culling scheme closely matches the scene representation and the logical steps of the drawing pipeline.
+First, during drawlist expansion, mesh instances present in the draw list are culled.
+Only entire meshes are culled as part of this pass, and individual meshlets are not considered.
+Once a part of a mesh is determined visible, all of its meshlets are written in the power of two buffers.
+
+Second, in the task shader, the culling of individual meshlets is performed.
+Every task shader thread processes a single meshlet instance.
+The task shader threads only launch mesh shader groups for visible meshlets.
+Similarly to meshes during drawlist expansion, meshlets that are not visible are thrown away.
+Lastly, during meshlet processing, individual triangles are culled.
+Although culling individual triangles is generally discouraged, it is critical in achieving the fastest possible results for VSMs.
+This is mainly due to the relatively expensive nature of fragment shader invocations.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/Culling_process.png}
+    \caption[Standard culling methods]{
+        The process of culling with the standard culling methods.
+        First, distance culling removes all objects that lie outsite of the lighs area of influence.
+        Second, frustum culling removes all objecst that lie outside of the view frustum of the light.
+        Following this, all backfacing triangles are culled.
+        Finally, all triangles that would not result in any frament shader invocation are discarded.
+    }
+    \label{fig:culling_process}
+\end{figure}
+
+Various standard methods were used to determine visibility.
+The fastest and most conservative are utilized first, and only after these determine the object visible are more expensive and precise culling methods employed.
+There are two specific methods that apply only to triangle culling: micro-triangle and backface culling.
+Except for those two, all other culling methods are utilized during each culling step described above.
+To cull meshes and meshlets, the axis aligned bounding boxes of the respective objects are used.
+Triangles are culled directly, using their vertices.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/HPB_visualization.png}
+    \caption[Visualization of Hierarchical Page Buffer]{
+        On the left four levels of Hierarchical Page Buffer (HPB).
+        Black tiles denote dirty pages, that is, pages that will be drawn into this frame.
+        Each level is a $2\times2$ logical "OR" reduction of the previous level.
+        The red square denotes how areas across HPB levels map upon each other. 
+        On the right visualzation of HPBs for spot directional lights and spotlight.    
+        Directional light has four Clipmap levels, each represented by its own VPT and, as such, four full HPBs are constructed.
+        Spotlight has four mipmap levels represented by the mipchain of a single VPT.
+        As a result, the HBPs are smaller for each decreasing mip level.
+    }
+    \label{fig:hpb}
+\end{figure}
+For point lights and spotlights, distance culling is the first utilized method.
+Because the radius each light affects is known, objects that lie outside of this area can be discarded as their shadow will contribute nothing to the final result.
+This method is not valid for directional light sources.
+The radius of influence is infinite and as such would result in no objects being culled.
+Following distance culling, frustum culling is used, which is applicable for all types of light.
+The bounds of each object are checked against all frustum planes of the corresponding shadow camera.
+If an object lies outside the visible frustum, it is discarded.
+Next, the two triangle culling methods are used, starting with backface culling.
+This step is typically performed by the rasterization pipeline; however, with mesh shaders, this must be done manually.
+The second, called micro-triangle culling, removes all triangles that would not result in any fragment shader invocation.
+All standard culling methods can be seen in Figure~\ref{fig:culling_process}.
+
+Lastly, a method specialized for VSMs called Hierarchical Page Culling is utilized.
+This method is applicable to all light types as well as all three culling stages.
+This will be described in the next section.
+
+\subsubsection{Hierarchical Page Buffer}
+
+As already discussed, in most cases only a very limited set of pages is visible at one time.
+Furthermore, most of the visible pages will be cached and will not need to be redrawn.
+This makes the set of dirty pages, that is, pages that need to be drawn in any given frame, very small.
+Knowing this, all geometry that does not overlap a dirty page will not contribute anything to the final result and as such can be discarded.
+To make this process as efficient as possible, a data structure called a Hierarchical Page Buffer(HPB) is used.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/HPB_culling.png}
+    \caption[Hierarchical Page Buffer culling]{
+        Culling performed with HPB.
+        First individual objects are projected into the VPT space of the given light.
+        Based on their footprint, the appropriate level of HPB is selected, such that at most four texels of the HPB need to be sampled.
+        The footprints of objects intersecting the near plane of the lights camera cannot be determined.
+        Because of this, these always sample the last level of the HPB.
+        In this example scenario, blue triangle would end up being removed as it does not intersect any dirty page.
+    }
+    \label{fig:hpb_culling}
+\end{figure}
+
+This structure and the culling process related to it are inspired by the way a hierarchical Z buffer~\cite{greene1993hierarchical} is used for occlusion culling.
+Similarly to a hierarchical Z buffer, the HPB consists of multiple levels.
+Each level in the HPB is constructed as a $2\times2$ logical "OR" reduction of the level directly below it.
+That is, each level is half as large as the previous one.
+The construction starts with the lowest level, which is directly initialized by the \textbf{Dirty} bits of the corresponding VPT.
+As such, an HPB is built for each VPT.
+For directional light sources, an HPB is thus built for each clip level.
+Spot lights and point lights utilize mip maps and have a single VPT for all mip levels.
+Individual mip levels still need to be culled separately, and thus an HPB needs to be constructed for each level of the VPT. 
+
+Because HPBs are also used to cull meshes in the drawlist expansion step, they need to be constructed as a first step of the drawing process.
+This is done with a single compute dispatch.
+The construction process is heavily inspired by the single pass downsampler (SPD) released as a part of the FidelityFX SDK maintained by AMD~\cite{FidelityFx}.
+The original SPD processes the texture in patches of $64\times64$ texels, which are then synchronized using atomic variables.
+By limiting the maximal size of the VPT to the resolution of a single patch, synchronization can be omitted, and each HPB can be constructed with a single workgroup.
+This greatly simplifies the implementation as the majority of the complexity of SPD lies in the atomic synchronization.
+
+Every thread within a workgroup processes a $4\times4$ region of the underlying VPT.
+As such, the size of each workgroup is $16\times16$ threads.
+Special care needs to be taken when constructing the HPBs for point lights and spotlights.
+Although the resolution of the 0th mip is $64\times64$ texels, higher mip levels have lower resolution.
+Because of this, the downsampling pass needs to terminate early to avoid writing out of bounds of the current HPB.
+
+To cull using the HPB, the axis-aligned bounding box of the object is projected into the texture space of the light.
+From the projection area, the appropriate level of the HPB is calculated.
+The level is determined so that only four texels need to be sampled in order to cover the whole projected area.
+If none of the texels are marked as dirty, the object is culled.
+
+Extra care needs to be taken when projecting objects into point lights and spot lights. 
+Because of perspective projection, an object that is behind or intersecting the near-plane results in incorrect results after applying the perspective division.
+For these objects, the highest level of the HBP is sampled instead.
+This is equivalent to a situation where an object would span the entire frustum of the light.
+Figure~\ref{fig:hpb_culling} shows the culling process.
+

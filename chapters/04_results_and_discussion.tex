@@ -1,0 +1,475 @@
+\chapter{Results and Discussion}\label{sec:results and discussion}
+
+In this chapter, I will show the results and discuss the performance of my method.
+All measurements were taken with an NVIDIA GeForce RTX 4070 Ti SUPER GPU and an AMD Ryzen 7 7800X3D CPU.
+I will start with qualitative evaluation, comparing different configurations with a ray-traced reference.
+Following this will be a section that analyzes the performance.
+I used three test scenes to evaluate the quality and performance of my implementation.
+These were the Lumberyard Bistro, McQuire Archive San Miguel, and Unreal Engine Sun Temple.
+The configuration for each scene can be seen in Table~\ref{tab:scene_configuration}.
+
+\section{Qualitative Analysis}
+\begin{table}[H]
+    \centering
+    \begin{tabular}{l|r|r|r}
+        \multicolumn{1}{l}{}&\multicolumn{1}{r}{\textbf{Bistro}} & \multicolumn{1}{r}{\textbf{San Miguel}} & \multicolumn{1}{r}{\textbf{Sun Temple}} \\
+        \hline
+        Triangles           &   4,144,001	&   9,895,141	&   608,161 \\
+        Point lights        &   33	        &   26       	&   13 \\
+        Spot lights         &   26          &   0	        &   0 \\
+        Directional lights  &   1           &   1           &   1 \\
+    \end{tabular}
+    \caption[Parameters of tested ]{Parameters of the three scenes utilized for qualitative and performance testing in our application.}
+    \label{tab:scene_configuration}
+\end{table}
+
+In this section, I will evaluate the quality of the shadows produced by the implemented algorithm.
+For all results shown in this section, the size of the PPT was set to $16384\times16384$ texels.
+This was done to achieve the best looking results without worrying about memory consumption.
+That being said, all settings used were still within reasonable bounds and run in real-time.
+
+\subsection{Final Results}
+The first results that I would like to present can be seen in Figure~\ref{fig:results}.
+These are final images after shadow filtering and supersampling applied.
+Supersampling for the means of anti-aliasing was chosen due to its simplicity, but the same result could be achieved with other anti-aliasing methods.
+\newpage
+\begin{figure}[H]
+     \centering
+     \begin{subfigure}[b]{1.0\textwidth}
+         \centering
+         \includegraphics[width=\textwidth]{figures/final_screenshots/Bistro.png}
+     \end{subfigure}
+     \quad
+     \begin{subfigure}[b]{1.0\textwidth}
+         \centering
+         \includegraphics[width=\textwidth]{figures/final_screenshots/San_Miguel.png}
+     \end{subfigure}
+     \quad
+     \begin{subfigure}[b]{1.0\textwidth}
+         \centering
+         \includegraphics[width=\textwidth]{figures/final_screenshots/Sun_Temple_01.png}
+     \end{subfigure}
+        \caption[Final images]{
+            Images obtained by my implementation.
+            From top to bottom Amazon Lumberyard Bistro, McQuire San Miguel, and Unreal Engine Sun Temple.
+            Every image was taken with supersampling enabled using 16 shadow map samples per pixel.
+        }
+        \label{fig:results}
+\end{figure}
+
+The purpose of these images is to show a fully polished look that can be achieved with VSMs.
+For all three images, virtual resolution of $4096\times4096$ texels for directional light sources and $2048\times2048$ texels for spotlight and point light sources.
+
+
+Next, I show comparisons of different quality configurations as well as reference results obtained by ray tracing.
+The first of the tested configurations was the same as the one used to obtain the first set of images.
+That is, the resolution of $4096\times4096$ texels was used for directional light and $2048\times2048$ texels was used for spotlights and point lights.
+For the second configuration, the resolution for all light sources was halved.
+That is, the resolution of $2048\times2048$ texels was used for directional light and $1024\times1024$ texels was used for point lights and spotlights.
+Halving the resolution is a good trade-off between the obtained quality and performance.
+
+For this test scenario, only a single sample was taken for each light.
+This was done to ensure consistency between ray tracing and shadow mapping.
+In addition, it also better highlights the artifacts produced by shadow mapping and shows the difference between individual shadow map resolutions.
+Although shadow map filtering is used by pretty much all shadow mapping implementations, the quality of unfiltered shadows still strongly correlates with the quality obtained after shadow filtering.
+Furthermore, this also helps to separate the quality of the shadow map from the quality of the filtering algorithm.
+
+For the ray-traced reference a single ray was shot towards the origin of the light.
+To achieve similar results between ray tracing and rasterization, the near plane of the perspective projection used during rasterization needed to be emulated.
+To do this, I added a distance equal to the near-plane to all shadow ray hits when evaluating if a ray reached the light.
+This is not a perfect emulation, because it discards geometry in a sphere around the light source.
+In comparison, the near-planes of point-light faces discard geometry in a cube around the light.
+As such, there might still be some slight differences caused by this between the reference and the rasterized shadows.
+
+\subsection{Bistro}
+In Figure~\ref{fig:bistro quality comparison} we can see two different view points of the Bistro scene.
+The first row shows the main square, which is the part that has the most lights visible at once.
+The lower resolution shadow map does not have enough texels to smoothly represent such a thin object.
+This is the most visible on the cables holding the light bulbs.
+This results in parts of the cable not casting any shadow, resulting in a dotted or dashed shadow, as can be seen in the highlighted rectangle on the right, or a visibly jagged shadow, as can be seen in the highlighted rectangle in the center.
+This is improved by the higher-resolution shadow maps, which are very similar to the reference.
+
+In the second row, we can see a close-up on display cases illuminated by spotlights.
+Because spotlights, similarly to point lights, use a perspective projection, the texel density of the shadow map decreases with increasing distance from the light source.
+This can be seen in the rectangle highlighted on the left.
+In this view, even the higher-resolution shadow maps are not enough to hide all discontinuities.
+The highlighted rectangle on the right shows the effect of lowering directional light resolution, which results in visible texels on the eaves.
+
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/Bistro_quality_comparison_lower_res.png}
+    \caption[Bistro Quality Comparison]{
+        In the top row a view of the square, which contains the most visible lights for all tested configurations.
+        Lower resolution shadow maps struggle to reproduce the detail of thin geometry such as the cables holding the light bulbs.
+        In the bottom row a close up on a display case, shows the effect of decreasing shadow quality with increased distance for a spot light illuminating the display case.
+    }
+    \label{fig:bistro quality comparison}
+\end{figure}
+
+
+\subsection{San Miguel and Sun Temple}
+Figure~\ref{fig:san miguel and sun temple quality comparison} shows the views of the other two scenes tested.
+In the upper row, we can see an image taken from the San Miguel scene.
+The rectangle in the top left highlights blocky looking shadows cast on a wall by leaves.
+This is in part due to the distance from the point light that casts the shadow.
+Similarly to spotlight artifacts discussed in the previous image, point-light shadows lose resolution as the distance from the source increases.
+Foliage shadows are often hard to represent by shadow-mapping techniques.
+This is mainly due to the high-frequency details, which are difficult to capture with the limited resolution of the shadow map.
+The rectangle in the middle of the image highlights the issues caused by a directional shadow stretched on a pillar.
+In general, shadow maps suffer from the worst artifacts when light rays strike a surface at near-grazing angles.
+
+In the lower row, we can see an image of the Sun Temple scene.
+The upper right rectangle shows further problems caused by foliage, this time for directional light source.
+The lower rectangle shows an issue caused by our marking logic.
+As shown in Figure~\ref{fig:footpring_reconstruction}, I use the normal of the underlying triangle to reconstruct the footprint of the pixel.
+However, this can result in the footprint being stretched when the surface is viewed at near-grazing angles.
+Because I only consider the bigger side of the footprint-bounding rectangle when selecting the mip level, pages with insufficient resolution are requested.
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/SanMiguel_SunTemple_quality_comparison_lower_res.png}
+    \caption[San Miguel and Sun Temple quality comparison]{
+        Upper row shows a view of the San Miguel Scene.
+        Rectangle in the top left highlights issues caused by foliage which are worsened by the distance from the light source.
+        The rectangle in the middle shows issues caused by near grazing angles of the incoming light.
+        Bottom row shows a view of the Sun Temple scene.
+        The Upper rectangle again shows issues caused by foliage, this time for directional light.
+        The lower rectangle shows artifacts caused by our marking process which results in pages with lower resolution being marked.
+    }
+    \label{fig:san miguel and sun temple quality comparison}
+\end{figure}
+
+\section{Performance Analysis}
+
+Next, I provide a performance analysis of my method.
+All measurements were taken by moving the camera along a predetermined path.
+This path was unique for each scene; however, for all measurements that involved one scene, the same camera path was always used.
+Moving the camera when collecting measurements is important for two reasons.
+First, the concentration of geometric complexity as well as individual lights varies across the scenen.
+This sometimes results in highly variable results in different locations of the scene.
+To make sure I provide correct results, the camera visits every section of each scene as a part of its path.
+The second reason why moving the camera is important is the shadow map caching described in~\ref{sec:VSM_caching}.
+When caching is enabled, static cameras cache all pages.
+This results in no pages being redrawn, which skews the metrics.
+
+\subsection{Cached and Uncached Performance}
+First, I provide graphs showing how performance varies along the predefined path in each scene, which can be seen in Figure~\ref{fig:Cached and uncached flythrough}.
+For these measurements, the resolution of $4096\times4096$ texels was used for directional lights and the resolution of $2048\times2048$ texels was used for both point lights and spotlights.
+It is important to note that these measurements do not include the sampling time of the shadow maps.
+These measurements consider only the time taken by the algorithm steps described in the implementation chapter.
+
+From these measurements, we can immediately see the importance of caching.
+As soon as the geometric complexity of a scene rises above a certain level, caching increases the performance by factor of five to ten.
+This is because most of the geometric complexity is removed by the culling stages.
+When caching is disabled, the performance of each scene reflects that of its geometric complexity.
+Both San Miguel and Bistro scenes are five to in places forty times slower than the much simpler Sun Temple scene.
+In contrast, with caching enabled, the performance for all three scenes is in most parts comparable.
+This is despite Bistro having five and Sun Miguel ten times the triangles.
+
+We can also see that, while caching improves performance, the trends of the individual sections of the path remain the same.
+Caching greatly reduces the number of pages that need to be redrawn, however, the pages still need to be drawn at least once.
+The peaks in the graphs of individual scenes correspond either to parts of increased geometric complexity or to parts along the path where the camera movement is fast.
+The increased geometric complexity is self-explanatory.
+With more overlapping geometry, comes more overdrawing, which increases the cost of drawing each page.
+Fast-moving camera, on the other hand, causes large dis-occlusions, which require many page draws each frame.
+Further, when the camera moves fast, more directional pages are invalidated due to toroidal addressing.
+
+
+\subsection{Performance of Algorithm Steps}
+Lastly, Figure~\ref{fig:Detail timings} shows graph plotting the time taken by the most expensive stages of the algorithm.
+This measurement was taken on the Bistro scene with caching enabled.
+From this we can see that most of the spikes are caused by drawing point and spot lights.
+The first few smaller spikes are caused by the fast movement of the camera.
+As already discussed, this results in an increase in the number of point-light and spot-light pages drawn due to disocclusion and an increase in the number of directional pages drawn due to toroidal invalidation.
+The last spike is caused by the camera returning to the center Bistro area, where the path originally began.
+The center of Bistro contains the most lights.
+At the start of the path, the pages for all these lights were stored in cache.
+However, throughout the path, these got invalidated or freed to allow for rendering new pages along the cameras path.
+Upon reentry, the cache needs to be repopulated, which is what causes the large spike at the end of the path.
+\begin{figure}[H]
+     \centering
+     \begin{subfigure}[b]{1.0\textwidth}
+         \centering
+         \includegraphics[width=\textwidth]{figures/uncached_performance.png}
+         \caption{\textbf{Uncached} performance for the three tested scenes.}
+     \end{subfigure}
+     \quad
+     \begin{subfigure}[b]{1.0\textwidth}
+         \centering
+         \includegraphics[width=\textwidth]{figures/cached_performance.png}
+         \caption{\textbf{Cached} performance for the three tested scenes.}
+     \end{subfigure}
+     \quad
+        \caption[Cached and uncached fly-through performance]{
+            The top graph shows the performance when caching is not enabled.
+            The virtual resolution of directional lights was $4096\times4096$ texels and $2048\times2048$ texels was used for spotlights and point lights.
+            While Sun Temple shows good results, the high geometric complexity of both San Miguel and Bistro scenes greatly reduce the performance.
+            The performance with caching enabled can be seen in the bottom graph.
+            We can see that caching successfully handles the high geometric complexity, resulting in comparable results for all three scenes.
+        }
+        \label{fig:Cached and uncached flythrough}
+\end{figure}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{figures/Detail_Timings.png}
+    \caption[Detailed timings of individual stages]{
+        The timings for the most expensive stages through the algorithm along the path in the Bistro scene.
+        The virtual resolution of directional lights was $4096\times4096$ texels and $2048\times2048$ texels was used for spotlights and point lights.
+        We can see that the majority of the spikes are caused by the Point and Spot light drawing.
+        While there are still some fluctuations in the directional light drawing, these are nowehere near as severe.
+        The rest of the steps maintain steady performance throughout the entire camera path.
+    }
+    \label{fig:Detail timings}
+\end{figure}
+
+\newpage
+
+
+\subsection{Scene Dependent Differences}
+Next, in Table~\ref{tab:rendering_performance} I show the times for individual stages of the algorithm.
+These were obtained by averaging all measurements made along the path in each scene.
+Measurements for two configurations are provided.
+These are the same as those used for the qualitative analysis.
+For reference, I also compare the time taken by the ray-tracing reference.
+
+The ray-tracing was implemented utilizing inline ray queries.
+This is suboptimal, as inline ray tracing cannot utilize many of the capabilities hardware has to improve the performance, such as shader execution reordering.
+The BVH used in my implementation was built by having one bottom acceleration structure per mesh.
+Then, all of them were grouped in one large top-level acceleration structure.
+No optimization or compaction of the acceleration structure was attempted.
+Both of these facts should be taken into account when interpreting the presented values.
+The ray-tracing timings are included for completeness, and are not meant to represent state-of-the-art performance.
+However, they still serve as a good baseline and can provide insight about how well VSMs compare to ray-tracing.
+The ray tracing uses the same light culling structure that was used during the marking process.
+As such, rays are only shot towards the lights that affect any given pixel, as opposed to shooting a single ray towards each light in the scene.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\textwidth]{figures/Overdraw_Shadow_POV.png}
+    \caption[Overdraw from the shadowmap perspective]{
+        Overdraw from the perspective of the shadow map.
+        In the upper row are three clip levels from the Bistro scene.
+        Because Bistro is an outside scene.
+        Not a lot of geometry is stacked on top of each other from the perspective of the light which results in little overdraw.
+        In contrast, the three in the bottom show the same three clip levels in the Sun Temple scene.
+        The roof and geometry of the temple cause significant overdraw, which increases the cost of the directional shadows.
+    }
+    \label{fig:overdraw shadow POV}
+\end{figure}
+
+\newpage
+\subsubsection{Page Marking}
+Unlike the previous graph, the timings presented in Table~\ref{tab:rendering_performance} also include the sampling cost.
+Like in the qualitative comparison, I only took a single shadow sample for each light.
+Looking at the timings presented, we can notice several differences between the individual scenes.
+First is the Mark Pages step.
+We can see that despite Bistro having the most lights out of the three scenes, the marking pass is the most expensive for the San Miguel Scene.
+San Miguel has multiple chandeliers that contain multiple candles.
+I modeled each candle as a separate point light source.
+This often results in many point lights being present in very close proximity to each other.
+As discussed previously, because of light culling, the cost of the marking pass is given by the number of lights that affect the same pixel.
+Both Bistro and Sun Temple have more uniform distribution of the lights in the scene.
+Because of this, the marking pass is faster even for Bistro, despite the larger number of present lights.
+Sampling the lights uses the same light culling, and as such the same arguments also apply.
+
+
+\subsubsection{Drawlist Expansion}
+The next difference is in the drawlist expansion step.
+This time, the larger number of lights plays a direct role in the performance.
+Comparing Bistro and San Miguel we can see that Bistro has seven more point lights and twenty-six more spot lights.
+The drawlist expansion needs to be performed for 224 separate views.
+In contrast, the San Miguel drawlist expansion is performed only 156 times.
+Bistro also contains more individual meshes and is generally larger in the area it covers.
+Furthermore, the lights in the Bistro also have larger influences.
+This means that frustum and distance culling is not as efficient as in the San Miguel scene.
+
+\subsubsection{Directional Shadow Map Drawing}
+The last difference is in the drawing of directional shadow maps.
+This step is the most expensive for the Sun Temple in both configurations. 
+Sun Temple is an entirely closed of scene.
+Because of this, when drawing the directional shadows, there is a lot of overdraw caused by the roof of the temple.
+This causes the directional shadows to be much slower.
+This is visualized in Figure~\ref{fig:overdraw shadow POV}.
+It compares overdraw in three clip map levels on Bistro and Sun Temple.
+Figure~\ref{fig:Bistro Sun Temple Overdraw Combined} then shows the same view from the perspective of the main camera with the overdraw projected into the scene.
+\newpage
+
+\begin{figure}[H]
+     \centering
+     \begin{subfigure}[b]{1.0\textwidth}
+         \centering
+         \includegraphics[width=\textwidth]{figures/Bistro_Methods_Comparison.png}
+         \caption{\textbf{Bistro}.}
+     \end{subfigure}
+     \quad
+     \begin{subfigure}[b]{1.0\textwidth}
+         \centering
+         \includegraphics[width=\textwidth]{figures/San_Miguel_Methods_Comparison.png}
+         \caption{\textbf{San Miguel}.}
+     \end{subfigure}
+     \quad
+     \begin{subfigure}[b]{1.0\textwidth}
+         \centering
+         \includegraphics[width=\textwidth]{figures/Sun_Temple_Comparison.png}
+         \caption{\textbf{Sun Temple}.}
+     \end{subfigure}
+        \caption[Comparison of Methods on individual scenes]{
+            The comparison of cached performance for two settings and ray tracing reference for individual scenes.
+            Higher Quality refers to configuration with virtual directional resolution of $4096\times4096$ texels and virtual point and spot resolution of $2048\times2048$ texels.
+            Lower Quality refers to configuration with virtual directional resolution of $2048\times2048$ texels and virtual point and spot resolution of $1024\times1024$ texels.
+            RT refers to the performance obtained by the ray tracing reference.
+        }
+        \label{fig:comparison_of_methods_in_scenes}
+\end{figure}
+\subsection{Differences Across Configurations}
+
+Finally, I would like to discuss the differences in performance between the two configurations and the ray traced reference.
+We can see that most stages are completely independent of the VSM resolution.
+The marking pass is slightly cheaper, which is caused by the reduced resolution of the VPT.
+As we would expect, drawing of all directional, point and spot light pages is cheaper. 
+This comes from the reduced number of shadow map texels that need to be rasterized.
+
+In Figure~\ref{fig:comparison_of_methods_in_scenes} I also provide the comparison of all three methods in each scene separately.
+From this we can see that the lower virtual resolution greatly reduces the spikes present for higher resolutions.
+Due to the reduced resolution, each shadow map is represented by fewer pages.
+As such, the PPT can store most of the pages, without having to throw any rendered pages out.
+
+We can also see that while the average performance of the ray tracing is better, the spikes produced by this are much worse.
+This is caused by VSMs still being able to at least partially time slice the number of necessary computations.
+Even when a lot of pages need to be allocated in a certain section of the scene, these are still, at least partially, distributed through multiple frames.
+
+\subsection{Performance with Multiple Samples}
+\begin{table}
+    \centering
+    \begin{tabular}{l|r|r|r|r}
+        \multicolumn{1}{l}{Samples taken}&\multicolumn{1}{r}{\textbf{1}} & \multicolumn{1}{r}{\textbf{2}} & \multicolumn{1}{r}{\textbf{4}}& \multicolumn{1}{r}{\textbf{8}}\\
+        \hline
+        VSM sampling     &   295.7 $\mu$s	&   562.7 $\mu$s	&   618.9 $\mu$s  & 927.9 $\mu$s \\
+        VSM total        &   2615.1 $\mu$s	&   2882.3 $\mu$s   &   2938.6 $\mu$s & 3247.6 $\mu$s \\
+        Ray tracing      &   2083.8 $\mu$s  &   4461.1 $\mu$s	&   9358.4 $\mu$s & 19308.5 $\mu$s \\
+    \end{tabular}
+    \caption[Performance of multiple shadow map samples]{
+        Comparison between ray tracing and VSMs when considering multiple shadow map samples.
+        We can see that ray tracing is faster only for a single shadow map sample.
+        As soon as the samples increase, the cost of ray tracing increases linearly with it.
+        This is not true for VSMs.
+        Due to the spatial locality of individual samples, the cache ensures faster following lookups, resulting in much better performance.
+    }
+    \label{tab:raytracing_vsm_multisample}
+\end{table}
+
+The results shown in Table~\ref{tab:rendering_performance} might suggest that ray tracing outperforms and provides better detailed results than VSMs.
+Indeed, VSMs managed to outperform ray-tracing only in the San Miguel scene.
+However, things change when multiple samples are considered.
+This can be seen in Table~\ref{tab:raytracing_vsm_multisample}.
+Due to the pages being loaded into the cache, taking repeated samples that are spatially close is significantly cheaper than the original sample.
+The same is not true for ray tracing.
+Every ray needs to be traced anew, resulting in a linear increase in cost.
+Another thing to consider is the typical presence of other effects that require shadowing information.
+For example, for volumetric effects, the same shadow maps could be reused.
+This would not be possible for ray tracing, which would further increase the cost.
+
+Finally, I tested the influence of the PPT size on the performance achieved by my method.
+The result of this test can be seen in Figure~\ref{fig:PPT size perf}.
+The measurements in this figure show the performance of the drawing step of the method.
+The test was run in the Bistro scene with the virtual resolution of the directional light sources set to $4096\times4096$ and the virtual resolution of the point and spot light sources set to $1024\times1024$.
+The resolution of the point and spot light sources needed to be reduced so that the method would not run out of memory.
+
+From the figure, we can see a clear reduction in performance when the PPT size is decreased.
+This is correlated with a cache hit rate statistic.
+The cache hit rate was determined by dividing the number of pages marked and previously cached by the total number of pages marked in the given frame.
+We can clearly see that in the parts of the graph where I measured spikes in the performance, the cache hit rate is decreased because more pages need to be drawn.
+The measurement with a larger PPT shows a much higher hit rate at the end of the camera path.
+As already discussed above, in the last section of the path, the camera reenters the center of the Bistro scene which contains the most light sources.
+As such, more pages remained cached from the start of the path, and thus the cache hit rate is much better.
+\begin{figure}[H]
+     \centering
+     \begin{subfigure}[b]{1.0\textwidth}
+         \centering
+         \includegraphics[width=\textwidth]{figures/Bistro_Overdraw_Combined.png}
+     \end{subfigure}
+     \quad
+     \begin{subfigure}[b]{1.0\textwidth}
+         \centering
+         \includegraphics[width=\textwidth]{figures/SunTemple_Overdraw_Combined.png}
+     \end{subfigure}
+     \quad
+        \caption[Bistro and Sun Temple Overdraw Comparison]{
+            Shadow map overdraw Visualization on Bistro and Sun Temple.
+            The overdraw visualization is obtained by projected data seen in Figure~\ref{fig:overdraw shadow POV} onto the scene.
+            Because Sun Temple is a purely indoor scene, shadow maps for directional lights encounter much more overdraw when compared to outside scenes like Bistro.
+        }
+        \label{fig:Bistro Sun Temple Overdraw Combined}
+\end{figure}
+
+\subsection{PPT Size Analysis}
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/PPT_size_cache_hit_rate.png}
+    \caption[Correlation between PPT size and performance]{
+        The correlation between the performance of the drawing step and cache hit rate measured on the Bistro scene.
+        The virtual resolution of the directional light sources was set to $4096\times4096$ and the virtual resolution of the point and spot light sources was set to $1024\times1024$.
+        Cache hit rate denotes the number of pages that were marked but not drawn compared to the total number of marked pages.
+        We can clearly see, that the increase in PPT size allows for more pages being cached, which results in better cache hit rate, improving the performance.
+    }
+    \label{fig:PPT size perf}
+\end{figure}
+
+Improved caching affects both the directional and point lights, as they share the PPT.
+That said, point lights are affected more because they benefit more from caching.
+For directional lights, pages still need to be invalidated and redrawn when the main camera moves.
+However, the above is not true for point lights.
+When the cache is large enough, all pages can be stored in the PPT and never redrawn.
+The performance of uncached shadow maps is independent of the PPT resolution as all pages are redrawn each frame.
+
+\begin{table}
+    \centering
+    \begin{tabular}{l|r|r|r}
+        \multicolumn{1}{l}{}&\multicolumn{1}{r}{\includegraphics[width=1.0in]{figures/final_screenshots/BIstro.png}} & \multicolumn{1}{r}{\includegraphics[width=1.0in]{figures/final_screenshots/San_Miguel.png}} & \multicolumn{1}{r}{\includegraphics[width=1.0in]{figures/final_screenshots/Sun_Temple_01.png}} \\
+        \multicolumn{1}{l}{}&\multicolumn{1}{r}{\textbf{Bistro}} & \multicolumn{1}{r}{\textbf{San Miguel}} & \multicolumn{1}{r}{\textbf{Sun Temple}} \\
+        \multicolumn{4}{l}{} \\
+        \hline
+        \multicolumn{4}{c}{\textbf{Directional} $\mathbf{4096\times4096}$ \textbf{Spot and Point} $\mathbf{2048\times2048}$} \\
+        Invalidate Pages	&   6.3 $\mu$s	    &   5.7 $\mu$s	    &   5.0 $\mu$s \\
+        Mark Pages	        &   489.4 $\mu$s	&   739.7 $\mu$s	&   236.4 $\mu$s \\
+        Classify Pages	    &   10.4 $\mu$s     &   10.5 $\mu$s	    &   12.2 $\mu$s \\
+        Allocate Pages	    &   4.9 $\mu$s	    &   4.9 $\mu$s	    &   4.6 $\mu$s \\
+        Clear Pages	        &   8.1 $\mu$s	    &   6.0 $\mu$s	    &   4.2 $\mu$s \\
+        HPB Directional	    &   5.8 $\mu$s	    &   5.6 $\mu$s	    &   6.3 $\mu$s \\
+        HPB Point Spot	    &   96.1 $\mu$s	    &   69.8 $\mu$s	    &   53.2 $\mu$s \\
+        Expand Directional	&   14.4 $\mu$s	    &   11.0 $\mu$s	    &   12.5 $\mu$s \\
+        Expand Point Spot	&   759.0 $\mu$s	&   307.2 $\mu$s	&   149.7 $\mu$s \\
+        Draw Directional	&   180.0 $\mu$s	&   303.0 $\mu$s	&   350.3 $\mu$s \\
+        Draw Point Spot	    &   738.7 $\mu$s	&   755.8 $\mu$s	&   90.7 $\mu$s \\
+        Sampling	        &   295.7 $\mu$s	&   592.6 $\mu$s	&   221.3 $\mu$s \\
+        \textbf{Total}	    &  \textbf{2608.8 $\mu$s}	&   \textbf{2811.7 $\mu$s}	&   \textbf{1146.5 $\mu$s} \\
+        \multicolumn{4}{l}{} \\
+        \hline
+        \multicolumn{4}{c}{\textbf{Directional} $\mathbf{2048\times2048}$  \textbf{Spot and Point} $\mathbf{1024\times1024}$} \\
+        Invalidate Pages    &   5.8 $\mu$s	    &   4.6 $\mu$s	    &   4.7 $\mu$s \\
+        Mark Pages          &   442.2 $\mu$s	&   694.9 $\mu$s	&   247.2 $\mu$s \\
+        classify Pages      &   10.2 $\mu$s	    &   10.3 $\mu$s	    &   12.6 $\mu$s \\
+        Allocate Pages      &   4.1 $\mu$s	    &   3.9 $\mu$s	    &   4.8 $\mu$s  \\
+        Clear Pages         &   4.0 $\mu$s	    &   3.2 $\mu$s	    &   3.7 $\mu$s  \\
+        HPB Directional     &   5.2 $\mu$s	    &   5.0 $\mu$s	    &   6.9 $\mu$s  \\
+        HPB Point Spot      &   101.2 $\mu$s	&   69.5 $\mu$s	    &   52.5 $\mu$s \\
+        Expand Directional  &   14.4 $\mu$s	    &   10.2 $\mu$s	    &   12.8 $\mu$s \\
+        Expand Point Spot   &   779.1 $\mu$s	&   287.1 $\mu$s	&   164.5 $\mu$s \\
+        Draw Directional    &   46.9 $\mu$s	    &   43.1 $\mu$s	    &   69.3 $\mu$s \\
+        Draw Point Spot     &   75.8 $\mu$s	    &   60.5 $\mu$s	    &   20.9 $\mu$s \\
+        Sampling            &   323.8 $\mu$s	&   565.1 $\mu$s	&   284.4 $\mu$s \\
+        \textbf{Total}               &   \textbf{1812.5 $\mu$s}	&   \textbf{1757.2 $\mu$s}	&   \textbf{884.3 $\mu$s} \\
+        \multicolumn{4}{l}{} \\
+        \multicolumn{4}{l}{} \\
+        \hline
+        \multicolumn{4}{c}{\textbf{Raytracing}} \\
+        \textbf{Render Time} & \textbf{2083.9 $\mu$s} & \textbf{4623.5 $\mu$s} & \textbf{446.3 $\mu$s} \\
+    \end{tabular}
+    \caption[Times of individual stages of the algorithm]{
+        Times of individual stages of the algorithm for two test configurations which varied virtual resolutions.
+        The used resolutions are denoted below each subtable.
+        The times were calculated by averaging values measured along the entire pre-programmed path.
+        For comparison, times to ray trace the scenes in the bottom.
+    }
+    \label{tab:rendering_performance}
+\end{table}

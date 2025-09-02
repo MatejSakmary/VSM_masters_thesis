@@ -1,0 +1,65 @@
+\lstdefinelanguage{HLSL}%
+{%
+    morekeywords={%
+	% HLSL constants
+		false,FALSE,NULL,true,TRUE,%
+    % HLSL control keywords
+        break,case,continue,default,discard,do,else,for,if,return,switch,while,%
+    % HLSL types
+        bool,int,uint,float,double,float2,float3,float4,double2,double3,double4,%
+        int2,int3,int4,uint2,uint3,uint4,bool2,bool3,bool4,%
+        float2x2,float3x3,float4x4,double2x2,double3x3,double4x4,%
+        half,half2,half3,half4,half2x2,half3x3,half4x4,%
+        matrix,vector,Texture1D,Texture1DArray,Texture2D,Texture2DArray,%
+        Texture3D,TextureCube,TextureCubeArray,Texture2DMS,Texture2DMSArray,%
+        SamplerState,SamplerComparisonState,Buffer,StructuredBuffer,%
+        ByteAddressBuffer,RWBuffer,RWByteAddressBuffer,RWStructuredBuffer,%
+        RWTexture1D,RWTexture1DArray,RWTexture2D,RWTexture2DArray,%
+        RWTexture3D,AppendStructuredBuffer,ConsumeStructuredBuffer,%
+        InputPatch,OutputPatch,PointStream,LineStream,TriangleStream,%
+    % HLSL modifiers
+        const,static,uniform,volatile,extern,precise,shared,groupshared,%
+        inline,target,row_major,column_major,nointerpolation,linear,%
+        centroid,noPerspective,sample,%
+    % HLSL semantics
+        SV_Position,SV_Target,SV_Depth,SV_Coverage,SV_DispatchThreadID,%
+        SV_GroupID,SV_GroupIndex,SV_GroupThreadID,SV_GSInstanceID,%
+        SV_IsFrontFace,SV_OutputControlPointID,SV_PrimitiveID,%
+        SV_RenderTargetArrayIndex,SV_SampleIndex,SV_TessFactor,%
+        SV_InsideTessFactor,SV_VertexID,SV_InstanceID,%
+    % HLSL intrinsic functions
+        abs,acos,all,any,asin,atan,atan2,ceil,clamp,cos,cosh,cross,%
+        ddx,ddy,degrees,determinant,distance,dot,exp,exp2,faceforward,%
+        floor,fmod,frac,frexp,fwidth,isfinite,isinf,isnan,ldexp,length,%
+        lerp,log,log10,log2,max,min,modf,mul,noise,normalize,pow,%
+        radians,reflect,refract,round,rsqrt,saturate,sign,sin,sinh,%
+        smoothstep,sqrt,step,tan,tanh,transpose,trunc,%
+        tex1D,tex1Dbias,tex1Dgrad,tex1Dlod,tex1Dproj,%
+        tex2D,tex2Dbias,tex2Dgrad,tex2Dlod,tex2Dproj,%
+        tex3D,tex3Dbias,tex3Dgrad,tex3Dlod,tex3Dproj,%
+        texCUBE,texCUBEbias,texCUBEgrad,texCUBElod,texCUBEproj,%
+        Sample,SampleBias,SampleCmp,SampleCmpLevelZero,SampleGrad,%
+        SampleLevel,Load,Store,Gather,CalculateLevelOfDetail,%
+        GetDimensions,%
+    % HLSL struct member
+        rgb,%
+    % HLSL preprocessor
+        #define,#elif,#else,#endif,#error,#if,#ifdef,#ifndef,%
+        #include,#line,#pragma,#undef,%
+    % HLSL special values
+        true,false,INFINITY,NAN,%
+    % HLSL stream objects
+        PointStream,LineStream,TriangleStream,%
+    % HLSL memory barriers
+        GroupMemoryBarrier,GroupMemoryBarrierWithGroupSync,%
+        DeviceMemoryBarrier,DeviceMemoryBarrierWithGroupSync,%
+        AllMemoryBarrier,AllMemoryBarrierWithGroupSync%
+    },
+    sensitive=true,
+    morecomment=[s]{/*}{*/},%
+    morecomment=[l]//,%
+    morestring=[b]",%
+    morestring=[b]',%
+    moredelim=*[directive]\#,%
+    moredirectives={define,elif,else,endif,error,if,ifdef,ifndef,include,line,pragma,undef}%
+}[keyword,comments,strings,directives]%

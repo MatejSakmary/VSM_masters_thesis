@@ -1,0 +1,516 @@
+\chapter{Virtual Shadow Maps}\label{chap:Virtual Shadow Maps}
+
+In this chapter, I will provide the relevant background for the following chapter that describes the implementation.
+First, I will describe how previous work attempts to solve the issues introduced by shadowmapping.
+Next, I will talk about how the scene and geometry are represented in my implementation.
+Following this, the concepts relating to texture virtualization and their application to shadow maps will be explained.
+Finally, I will provide a high-level overview of the algorithm utilized by my method.
+
+\section{Previous Work}\label{sec:previous_work}
+
+\begin{figure}
+    \centering
+    % Subfigure 1
+    \begin{subfigure}{0.46\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{figures/Insufficient_Resolution.png}
+    \end{subfigure}
+    % Subfigure 3
+    \begin{subfigure}{0.46\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{figures/Enough_Resolution.png}
+    \end{subfigure}
+    \caption[Issues caused by insufficient shadow map resolution]{
+        On the left undesirable effects caused by insufficient shadow map resolution which results in blocky looking shadows.
+        On the right shadows produced by Virtual Shadow Maps. }
+    \label{fig:insufficient_sm_resolution}
+\end{figure}
+
+The fundamental issue with shadow mapping are the artifacts introduced by insufficient shadow-map resolution.
+These occur when a pixel projected into the shadow map covers less than a texel in the shadow map.
+The same shadow map texel is used to determine visibility for multiple pixels, resulting in blocky looking shadows. 
+To avoid this, at least one-to-one mapping between shadow map texels and pixels needs to be ensured.
+An example of the discussed issues can be seen in Figure~\ref{fig:insufficient_sm_resolution}.
+As such many of the shadow mapping improvements lie in improving the shadow map texel distribution.
+
+\textit{Cascaded Shadow Maps} (CSM) is a popular algorithm used to ensure a better distribution of shadow map texels for directional lights~\cite{dimitrov2007cascaded}.
+Instead of storing a single high-resolution shadow map, CSM represents the shadow map as multiple separate textures, also called cascades. 
+The viewer's frustum is partitioned into smaller frusta such that each cascade can be paired with its own slice of the view range.
+Each cascade is then fitted with its own light space matrix covering the entiry-assigned frustum slice.
+The scene is then rendered once for each cascade using the appropriate cascade light matrix.
+Due to the shape of the perspective frustum, this results in a denser shadow map being placed near the viewer, where detail is most needed.
+In contrast, constant regions receive coarser shadows.
+It is also common for the resolution of textures representing individual cascades to vary.
+For example, two near-cascades can be used to represent detailed shadows near the viewer.
+This can be complemented with a third, lower-resolution cascade which is used to render all distant shadows.
+
+Fitting the frustum to cover the entire frustum can be suboptimal in many situations.
+Rarely is the geometry uniformly distributed throughout the scene.
+An example of this would be a camera placed inside a room.
+The walls of the room obscure the rest of the scene from being seen; however, shadow maps corresponding to the rest of the scene are still rendered.
+These shadow maps will never be sampled and as such, they are completely wasted.
+This can, to some extent, be solved by manually tweaking the cascade placement for individual areas of the scene.
+However, this is both very tedious and still fails to achieve optimal results in many scenarios.
+
+\textit{Sample Distribution Shadow Maps} (SDSM) leverage this fact and improve CSM by using a per-frame analysis of the currently visible portion of the scene~\cite{lauritzen2011sample}.
+The analysis is then used to maximize the efficiency of the shadow sample distribution for the current viewing angle.
+The current view analysis is performed by utilizing the depth texture rendered from the main viewpoint.
+The extent of the analysis can vary between individual implementations.
+For example, only the minimum and maximum visible depth can be used to omit placing cascades in regions of the viewer frustum that are obscured by geometry.
+Another example would be to construct a histogram of depth values, which can be used to further optimize the placement of individual cascades to regions with the highest concentration of samples.
+
+\begin{figure}
+    \centering
+    % Subfigure 1
+    \begin{subfigure}{0.46\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{figures/previous_work/ASM_Previous_work.png}
+    \end{subfigure}
+    % Subfigure 3
+    \begin{subfigure}{0.46\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{figures/previous_work/ASM_Previous_work_1.png}
+    \end{subfigure}
+    \caption[Results obtained by Adaptive Shadow Maps]{
+        Image taken from~\cite{fernando2001adaptive}.
+        Showcase of adaptively refined shadow map on the right, compared to a conventional shadowmap with resolution $2048\times2048$ texels.
+        This is very similar to the figure shown in~\ref{fig:insufficient_sm_resolution} obtained by my method.
+    }
+    \label{fig:asm_previous_work}
+\end{figure}
+
+In SDSM the individual cascade positioning is then updated every frame to best fit the geometry currently viewed.
+Due to these constant updates, SDSM often suffers from temporal instability.
+When the light cascades update in sub-texel increments, this can manifest itself as visible shimmering and aliasing of the shadow map.
+Because of this, care must be taken when placing the individual cascades.
+
+\textit{Adaptive Shadow Maps} (ASM) take a different approach~\cite{fernando2001adaptive}.
+Instead of partitioning the shadow map into multiple cascades, ASM attempts to refine the quality of the shadow map locally.
+A hierarchical structure is introduced that is used to match the resolution of the shadow map with the resolution required by individual pixels.
+By evaluating the contributions of the individual shadow map pixels to the overall image quality, this structure is refined.
+This is done using an edge detection algorithm that ensures an efficient distribution of the texel shadow edges.
+The structure is thus iteratively refined to provide the best results for each viewpoint.
+A memory limit specified by the user is then used to bound the final quality of the shadow map obtained.
+The results obtained by this method can be seen in Figure~\ref{fig:asm_previous_work}.
+
+A slightly different but still similar approach was proposed by \textit{Resolution Matched Shadow Maps} (RMSM)~\cite{lefohn2007resolution}.
+The same quadtree structure used in ASM was utilized to represent and refine the shadow map.
+A big downside of ASM is the highly variable amount of time that the iterative edge finding algorithm takes to converge.
+This makes ASM based shadows very expensive for dynamic scenes.
+To avoid this, RMSMs forgo the expensive iterative refinement step in favor generating a list of all shadow map texels requested by the by all pixels of the main view.
+
+Another approach building upon and improving ASM is called \textit{Queried Shadow Maps} (QSM)~\cite{giegl2007queried}.
+By using occlusion queries present in GPU hardware and improving the heuristics of the refinement algorithm, QSMs offer much better performance in highly dynamic scenes.
+This is mainly because the improved refinement algorithm can be executed completely in each frame, which is not true for ASMs, which rely on caching to deliver the best performance.
+
+\begin{figure}
+    \centering
+    % Subfigure 1
+    \begin{subfigure}{0.46\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{figures/previous_work/Effective_Virtual_Shadow_Maps_Previous.png}
+    \end{subfigure}
+    % Subfigure 3
+    \begin{subfigure}{0.46\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{figures/previous_work/Effective_Virtual_Shadow_Maps_Previous.png}
+    \end{subfigure}
+    \caption[Results obtained by Efficient Virtual Shadow Maps for Many Lights]{
+        Image taken from~\cite{olsson2014efficient}.
+        Two images obtained by utilizing virtual approach proposed by the authors of the Efficient Virtual Shadow Maps for Many Lights publication.
+        Their method allows for rendering of large amounts of individual point lights.
+        Specifically, there are 256 point lights in the left image and 356 lights in the right image.
+    }
+    \label{fig:effective_virtual_shadow_maps_previous}
+\end{figure}
+Recently, \textit{Efficient Virtual Shadow Maps for Many Lights} introduced the concept of virtualizing shadow maps by separating the shadow map itself from its physical storage~\cite{olsson2014efficient}.
+They discuss hardware-supported virtualization of cubemaps used to store shadows.
+Every cube map is split into individual tiles that are then requested by individual pixels.
+
+Similarly to ASM, RMSM and QSM, the proposed algorithm allows for dynamic scaling of the shadow map resolution.
+However, this is done on a much coarser level than the previous methods.
+As opposed to individual pixels requesting the shadow map tiles, the resolution of each cube map face is determined by taking the maximum resolution requested by all pixels.
+
+This publication also proposes a highly efficient geometry culling scheme, which is required to achieve real-time frame rates.
+The culling is based on clustering the geometry into a Bounding Volume Hierarchy (BVH).
+Each leaf of the BVH stores batches of triangles represented by an axis-aligned bounding box (AABB).
+This hierarchical scheme allows for quick discarding of geometry in the top levels, improving culling performance.
+
+Finally, to shade the extreme amount of individual lights, the authors propose a clustered shading approach.
+The entire view frustum is subdivided into a set of cells.
+First, the cells that contain geometry are used to analyze the rendered view.
+This is done in a fashion similar to how SDSM analyze the scene.
+Each cell containing visible geometry is then intersected with the spheres that represent the individual lights.
+This yields a list of contributing lights for each cell, which is used to drastically reduce the number of lights that need to be considered during shading of each pixel.
+The results of this method can be seen in Figure~\ref{fig:effective_virtual_shadow_maps_previous}.
+
+A work-in-progress version of this thesis was used to co-author\textit{Implementing Virtual Shadow Maps} (VSM) and author~\textit{Resolution Matched Virtual Shadow Maps} (RMVSM).
+The first describes the complexities of implementing virtual shadow maps for directional lights~\cite{sakmary2024virtual}.
+Although there is some overlap between this work, the technique I present here has been significantly improved and modified.
+The second publication describes a more up-to-date version of the algorithm.
+It provides an explanation of the generalized method that allows for point- and spot-light sources.
+In addition, the scene representation and culling scheme is described.
+This means that there is significant overlap between this work.
+However, the RMVSM publication only described a high-level overview of the method without delving into the implementation details.
+As such, parts of the RMVSM publication were taken from the work-in-progress version of this chapter.
+
+\section{Scene Description}
+
+In this section, I describe how the scene and geometry are represented and laid out in memory.
+I will discuss the pre-processing and optimization steps that geometry goes through to arrive at a format that is the most efficient for VSMs.
+Finally, I will talk about how the scene is parsed into a set of drawlists consumed by the GPU.
+
+\subsection{Graphics Library Transmission Format}
+
+The implementation supports loading files in the second version of the Graphics Library Transmission Format (glTF).
+Although this is not the most efficient when it comes to representing a scene, its flexibility makes it a very popular choice for development purposes.
+This is mainly due to the wide support in existing tools as well as the option to add custom features using extensions.
+Every glTF contains one or more binary files that store the data required to render the content of the scene.
+Binary files contain unique raw geometry and texture data and need to be accompanied by a tree-like hierarchical data structure.
+This structure describes the relationship between individual objects in the scene and is stored in a JSON file.
+
+At the root of the scene hierarchy is the scene node.
+This contains one or more child nodes, which can themselves contain more child nodes.
+In glTF there are many types of nodes, but only a few are relevant to this work.
+Specifically, those are \textbf{transform}, \textbf{mesh} and \textbf{light} nodes.
+As the name suggests, the transform nodes contain only a transform and are used to affect the transforms of the objects directly below them in the hierarchy.
+In addition to containing a transform, mesh nodes are used to instance one or more meshes into the scene.
+As such, these contain a list of indices pointing to individual meshes.
+Similarly, the light nodes contain an index to the light that they are introducing into the scene.
+
+A mesh in glTF represents a group of triangles with shared properties.
+The triangles contained in the same mesh use the same material and textures.
+To avoid storing duplicate vertices, index buffers are a de facto standard when representing geometry.
+Thus, each mesh is represented by two buffers, the first storing all vertices and the second storing the indices.
+
+The scene in my framework adopts a similar structure; however, there is one key difference in the mesh representation.
+As already mentioned, VSMs require hierarchical culling in order to be efficient.
+To allow this, the geometry in the meshes also needs to be represented as a hierarchy. 
+Instead of meshes containing the data of individual triangles directly, they contain a list of meshlets.
+Each meshlet contains information about a bounded number of triangles.
+The bound is typically set very low; around 64 to 128 is used in practice.
+This greatly aids in work distribution on the GPU by closely fitting the mesh shading pipeline.
+
+The triangles of each meshlet are again represented as a list of indices.
+The index buffer for the entire mesh consists of 32bit entries to allow for very large meshes.
+Because of the limited number of stored primitives and the relative close spatial locality of the vertices for each meshlet, the indices of individual meshlets do not need to be this large.
+For each meshlet, only a micro-index buffer is stored. 
+It consists of a single 32 bit offset and a set of 8bit entries.
+
+\subsection{Geometry Processing}
+
+The meshlets and micro-indices are generated utilizing an open source library called Meshoptimizer~\cite{MeshOptimizer}.
+Meshoptimizer also generates axis-aligned bounding boxes (AABBs) and levels of detail (LODs) for both meshes and meshlets.
+AABBs are used to cull geometry during the drawing stage.
+The LODs are used to reduce the complexity of geometry that is farther away from the observer.
+Mesh processing can be quite costly; however, individual meshes are completely separate and can be processed in isolation.
+As such, I utilize a thread-pool approach to process multiple meshes in parallel.
+
+\subsection{Drawlists}
+All mesh data are processed on the CPU; however, immediately after the processing is done, the data are moved to the GPU.
+This is not true for the node graph that represents the scene. 
+In contrast to meshes, the node graph is used purely on the CPU.
+At the start of every frame, the it is thus flattened into a set of draw lists.
+Furthermore, each frame, the combined transforms for each individual mesh are computed and stored in a GPU buffer.
+By doing this, I avoid the recursive process of parsing the node graph, which is not well-suited for GPU processing.
+
+A draw list is a list of mesh indices that logically group meshes with shared properties.
+For the purposes of VSMs three draw lists are required.
+The first two are used when drawing the VSMs and split the geometry into alpha-masked and opaque meshes.
+This separation is important for performance reasons.
+Alpha-masked meshes require a texture fetch to determine the transparency of each texel.
+The third draw list required for VSMs holds all dynamic objects.
+That is, all objects for which the transform changed in between frames.
+This draw list is used to invalidate cached pages, as will be explained in further chapters.
+This also highlights an important property; a mesh instance can be simultaneously referenced by multiple draw lists at once.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.8\textwidth]{figures/Scene Hierarchy.png}
+    \caption[Scene hierarchy representation]{
+    Scene representation Hierarchy.
+    The bottom half shows the unique meshes and meshlets present in the scene as well as the unique lights. 
+    The upper part shows an example of the node graph.
+    Nodes in blue reference at least one mesh, while green entities only contain a transform.
+    Yellow nodes reference individual lights.
+    Note that a single mesh or light can be referenced by more than one node in the entity graph.
+    }
+    \label{fig:scene hierarchy}
+\end{figure}
+
+\section{Shadow Map Virtualization}
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/Virtualization_layout.png}
+    \caption[Virtualization Layout]{
+        The virtualization layout adapted by our technique.
+        Each entry stores metadata about the page, denoted by different colors in the image.
+        In this example, white pages are not allocated, green pages are allocated and visible this frame, yellow pages are allocated but not visible this frame and finally blue pages are newly seen, and thus dirty and requiring a backing page from the PPT.
+        The PPT itself is also denoted in the image.
+        When a page is backed, the VPT entry stores coordinates to the corresponding page in the PPT.
+    }
+    \label{fig:virtualization}
+\end{figure}
+
+As already stated above, the main issue that shadowmapping faces is insufficient resolution.
+However, naively increasing the resolution has its drawbacks.
+First, the memory cost scales quadratically with resolution, quickly making high-resolution shadow maps impractical.
+Second, higher resolution reduces the spatial locality for situations where a single pixel maps to too many shadow map texels.
+This increases the likelihood of cache misses, reducing overall performance.
+The last issue arises from the limits of the rasterization resolution placed by the target hardware.
+To overcome this, the scene would need to be rendered in multiple passes, further reducing the performance.
+
+To avoid all shadow mapping artifacts, a one-to-one mapping between pixels and shadow map texels is necessary.
+However, the area of the shadowmap covered by each pixel is not uniform.
+The covered area depends on many factors, such as the distance from the viewpoint or the angle of light.
+Pixels belonging to geometry close to the viewpoint typically map to smaller areas of the shadow map and, as such, require the most resolution.
+Due to this non-uniformity, a different resolution is required for different parts of the shadow map in order to achieve the ideal mapping.
+
+These requirements are very similar to the ones demanded from ordinary textures.
+Textures usually have the highest resolution possible to allow for good-looking closeups, while relying on mipmaps for more distant views.
+To combat the memory demands of high-resolution textures, a technique called virtual texturing is often used~\cite{barrett2008virtual, waveren2009id, van2010using}.
+Virtual texturing leverages an important observation - even when the entirety of a texture is present in memory, only a limited subset will be sampled at any given frame.
+Due to this, memory can be reused to back only the sampled portions of the virtual texture.
+This allows for the appearance of a very large contiguous memory space without the need to fully reserve the physical memory.
+The required memory is no longer given by the resolution of the texture.
+Instead, it is given by the largest portion of the texture that can be visible at any given time.
+Utilizing this concept across all textures present in a scene achieves a high reduction in memory consumption.
+\newpage
+
+By treating a shadow map as an ordinary texture, all of these concepts can be applied to increase the efficiency with which shadow maps are stored and rendered.
+Each shadow map is divided into a set of pages and is fully virtualized.
+It is thus represented by a single texture called Virtual Page Texture (VPT).
+VPT is of much lower resolution than the full virtual resolution of the shadow map.
+Every entry in the VPT contains the metadata for one page.
+That is, each entry in the VPT contains the allocation status and coordinates of the allocated page in the Physical Page Texture (PPT).
+The PPT is a second texture that I introduce.
+It is shared by all shadow maps and is used to provide the physical backing for the allocated pages in the VPT.
+Because all lights share the PPT, the page size is uniform across all shadow maps and light types.
+The virtualization scheme can be seen in Figure~\ref{fig:virtualization}.
+
+\subsection{Page Caching}\label{sec:VSM_caching}
+
+Shadow map caching utilizes the results from previous frames instead of redrawing the shadow map each frame.
+Although this can be a large optimization, it does come with caveats.
+Whenever any object that was previously rendered in the shadow map changes its position, rotation, or scale, the cached shadow map needs to be redrawn.
+Although most of the objects in a scene remain static, there are typically at least a few dynamic objects visible at any time. 
+These objects force the shadow map to constantly redraw, greatly reducing the benefits of caching.
+For these reasons, shadow map caching is usually mainly utilized for smaller sources of light.
+
+In VSMs, I have much more granular control over the entire shadow map.
+Instead of redrawing the entire shadow map, only the pages containing the dynamic objects need to be redrawn.
+By doing this, I minimize the number of required draws and allow for more efficient culling, which will be described in later chapters.
+
+\subsection{Light Type Specifics}
+
+My technique supports three types of light sources, directional lights, spot lights, and point lights.
+Although the three are similar in many ways, there are important differences in how I approach the virtualization of their shadow maps.
+In this part, I describe the specifics for each type of light.
+
+\subsubsection{Directional Lights}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/directional_light_virtualization_schema.png}
+    \caption[Virtualization sceheme of a directional light]{ 
+        The virtualization scheme of the directional light. On the right we can see the Clipmap stack.
+        With dotted lines I denote the real size of the mip level.
+        In color is then the clipped level that is stored.
+        All Clipmap stack levels share the same resolution.
+        Because of this the portion of the underlying mip level covered by each clip level increases with increasing mip level.
+        Increasing clip levels thus cover larger area in the world as can be seen in the left part of the image.
+    }
+    \label{fig:directional_virtualization_schema}
+\end{figure}
+
+A typical scene contains only one or two directional lights.
+They always affect the entire scene and thus are particularly difficult to provide consistent shadows for.
+Due to their large area of influence, they are represented as a virtual texture spanning the entire scene.
+This texture needs to have a very high resolution, typically hundreds of thousands of pixels.
+To allow for this approach, I use a concept called Clipmap~\cite{tanner1998clipmap, asirvatham2005terrain}.
+
+The main difference between a traditional mipmap and a Clipmap is that each level of a Clipmap is clipped to a specified maximum size.
+This divides the Clipmap into two parts, the set of mip levels that have been clipped by the maximum size, called the \textit{Clipmap stack}, and the set of mip levels with the original size called the \textit{Clipmap pyramid}.
+For the purposes of my solution, I utilize only the Clipmap stack.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/directional_page_snapping.png}
+    \caption[Page snapping for directinal lights]{ 
+        The snapping performed by the cameras corresponding to two clip levels demonstrated in top down view.
+        This is a simplified scenario, where each virtual clip level has only four pages.
+        Frustums of the individual Clipmap levels are snapped to their local page grid.
+        At the start, the frustums of the two shown levels are aligned.
+        When the camera starts to move the frustums become misaligned due to the differing world sizes of the page grid.
+    }
+    \label{fig:directional_page_snapping}
+\end{figure}
+
+A shadow map for a directional light is thus represented by a set of VPTs, each representing a virtual shadow map for a single Clipmap level.
+Because I utilize only the Clipmap stack, all levels maintain the same resolution.
+According to the original Clipmap technique, every level covers twice the area of the previous one.
+This ensures the varying texel density of the shadowmap. 
+The higher the level, the larger the area covered and the larger each texel footprint becomes.
+A visualization of the directional light paging scheme can be seen in Figure~\ref{fig:directional_virtualization_schema}.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/Page_virtualization_projected.png}
+    \caption[Directional light virtualization project into world]{
+        Visualization of the directional shadow map virtualization and paging scheme.
+        Black lines denote individual shadow map tiles.
+        Different colors denote different clip levels.
+        We can clearly see how each clip level increases the page size.
+        The objects close to the viewing position have low clipmap levels, because they require the most resolution.
+        The further the objects get from the camera the less resolution are needed and so higher clip levels are requested.
+    }
+    \label{fig:directionals_projected}
+\end{figure}
+
+To support caching, the frustums of the individual Clipmap stack levels are snapped to the page grid given by that specific level.
+This means that the positions of the frustums for individual levels do not need to be the same, as can be seen in~\ref{fig:directional_page_snapping}.
+
+As the cascade frustum moves to follow the main camera, new pages, previously located on the edge just outside of the cascade frustum, might need to be drawn.
+In order to preserve previously cached pages, I utilize a sliding window, also called \textit{Toroidal addressing}~\cite{tanner1998clipmap} or \textit{2D wraparound addressing}~\cite{asirvatham2005terrain}.
+With a sliding window, the newly entered pages are mapped to the location in the VPT previously occupied by old, exiting pages.
+Figure~\ref{fig:directionals_projected} shows a visualization obtained by projecting the directional VPT pages into the world space.
+
+\subsubsection{Spot Lights}
+A scene usually contains a larger number of spotlights.
+However, unlike for directional lights, such a large virtual resolution is no longer needed.
+This is mainly due to the fact that their effects are much more localized.
+As such, resolutions of four to two thousand texels are often sufficient.
+
+Clipmaps are thus no longer needed, and the classic mipchain can be used.
+This is a key difference between spotlights and directional lights.
+Directional lights have clip levels with constant resolution that cover an increasingly large area.
+Spot lights have mipmap levels with decreasing resolution that cover the same area.
+
+While slightly complicating rendering of the shadow map, described in the following chapters, it allows a significant reduction in the number of VPTs required to represent the light.
+Where directional lights require an entire VPT per clipmap, the mipchain of the VPT can be leveraged.
+Thus, a spotlight can be represented by a single VPT.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.9\textwidth]{figures/Point_page_virtualization_projected.png}
+    \caption[Paging scheme visualization]{
+    Visualization of paging and virtualization of a single point light.
+    Black lines denote individual shadow map pages.
+    Different colors determine separate point light faces.
+    The sizes of the pages imply the mip map from which the tile was selected.
+    The tiles are now distorted by the perspective projection of the point light and no longer appear strictly rectangular.
+    Additionally, the more complicated mip level selection can be observed.
+    As the distance towards the light decreases, the resolution of the shadow map increases, which leads to lower mip map levels required (visible on the bottom, red, face of the point light).}
+    \label{fig:point projected}
+\end{figure}
+
+\subsubsection{Point Lights}
+The Last light type that will be described are point lights.
+Point lights are often represented as cubemaps.
+I model the cubemap by six rotated spotlights that share an origin.
+This makes point lights in many ways similar to spot lights.
+As such, point lights do not pose a significant difference for my technique. 
+All shadow map textures are fully virtualized; a point light is thus simply represented as six VPTs, one for each face.
+Figure~\ref{fig:point projected} shows a visualization obtained by projecting the point light VPT pages into world space.
+
+\section{Algorithm Overview}
+
+Next, I will describe a high-level outline of the proposed algorithm.
+The goal of this section is not to give a detailed description of each individual stage.
+Instead, this section should serve to conceptually explain the purpose of each of the steps. 
+In addition to this, it should also provide an overview of how the individual stages interact and fit together.
+The algorithm is divided into four steps \textit{Page invalidation}, \textit{Page marking}, \textit{Page allocation}, and \textit{Page drawing}.
+Each of these steps can contain multiple individual substeps, which will be described in the later chapters.
+
+\subsection{Page Invalidation}
+
+Before any processing of the current frame can begin, changes from the previous frame need to be handled.
+These are mainly caused by the movement of the main camera as well as dynamic objects.
+Because all pages are cached, this requires an explicit step that frees pages that no longer contain valid information.
+For dynamic objects, all allocated pages they intersected the last frame, as well as all pages they intersect this frame, need to be redrawn.
+This needs to be done for all light source types.
+In addition, for directional lights, pages that fall outside of the wraparound addressing window need also be freed.
+
+\subsection{Page Marking}
+The second step of our algorithm is determining the shadow map pages that will be required for this frame.
+For these purposes, similarly to SDSM, the scene is rendered from the view of the main camera into a depth buffer.
+Following this, a pass over the acquired depth is performed.
+During this pass, each pixel is projected into VPTs of each light.
+This projection obtains the pixel footprint in the shadow map, which is used to determine the required Clipmap level or mip level.
+The page that this pixel requires is then marked.
+If this page is not currently allocated, it will be added to the set of VPT pages that require backing, which will be consumed in the next step.
+
+\subsection{Page Allocation}
+The marking step is followed by an allocation step.
+From the set of VPT pages marked in the previous step, those that do not have physical backing need to be allocated.
+
+For the purpose of this, I first perform a pass over the entire PPT.
+This pass classifies all physical pages into three categories, free pages, allocated pages, and cached pages.
+Free pages are self-explanatory; these are the pages that are not currently used to back any VPT page.
+The allocated pages denote pages that contain valid data from previous frames, which will also be required in this frame.
+That is, the VPT page that is backed by this was also marked as required for this frame.
+As such, these cannot be used in the allocation process and remain untouched.
+Similarly to allocated pages, the set of cached pages denotes the pages that contain valid data from previous frames.
+However, they have not been marked by the Page marking step and their data will not be used in the current frame.
+
+Once the physical pages are classified, the allocation step performs the assignment of the free or cached pages.
+I first attempt to back all the VPT pages produced by the previous step with the free pages.
+If there are no free pages remaining, I instead use the cached pages to back the requests.
+This requires the cached page to first be freed before the memory can be reused.
+Finally, all newly allocated pages need to be cleared so that their previous content does not obstruct the next steps of the algorithm.
+
+\subsection{Page Drawing}
+
+Drawing the pages of the shadow map is the last step of my algorithm. 
+The rasterization itself is preceded by a number of geometry processing steps.
+First, to obtain the geometry instances that need to be drawn, the scene graph needs to be processed.
+This is followed by a series of work expansion and hierarchical geometry culling steps.
+Work expansion is necessary to ensure optimal work scheduling and sufficient GPU saturation.
+Culling massively reduces the amount of geometry that needs to be processed.
+This plays a fundamental role in obtaining real-time frame rates.
+To achieve the most efficient culling, a specialized data structure is required.
+This structure, which will be described in later chapters, is built as the next step of the page-drawing process.
+Finally, all geometry that survives the culling steps can be rasterized and drawn into the pages.
+
+\subsubsection{Support for Volumetric Effects}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{figures/Volumetric_issues.png}
+    \caption[Issues encoutering when shadowing volumes]{
+        Demonstration of issues caused by page marking.
+        Green rectangle denotes the area visible by the main camera.
+        The blue box represents a volume in which should be shadowed by the tree on the left.
+        Because the pages are only requested for pixels hitting opaque surfaces, the page in red will not be requested and as such will not contain any data.
+        This is an issue, because this page is required to draw the tree shadow into the volume.
+    }
+    \label{fig:volumetric issues}
+\end{figure}
+
+As stated in the goals section, the technique should allow for rendering shadows cast both by volumes and into volumes.
+The former is immediately supported by the described approach.
+All steps will remain the same up to the point of rendering the pages.
+This step would be replaced by the specific method used to store the shadowing information.
+For example, the volume that should be casting the shadow would be ray-marched for each texel of every page, and the average depth stored.
+Depending on the method, the shadowing information stored in each page might differ from traditional shadow maps.
+As such, the format of the page and thus the format of the underlying PPT might be different.
+However, the steps of the algorithm remain exactly the same.
+
+Sampling the shadow map when rendering volumetric effects will cause issues with the steps described so far.
+More specifically, the marking stage considers only visible surfaces when requesting the pages.
+That is, only the pages that would result in shadow cast on a surface in the view of the main camera are requested.
+Because the volume is not a solid surface, we might encounter a scenario in which no page covers a section of the volume.
+This can be seen in Figure~\ref{fig:volumetric issues}.
+
+This can be solved in various ways.
+The volume can be ray marched twice, first time the individual pages will be requested and once these are drawn, the volume will be ray marched for a second time, this time sampling the shadows and properly shading.
+This is the most precise approach; however, it is also the most expensive.
+Second, the volume can be only ray marched once and immediately shaded.
+When an unallocated page is encountered, it will be requested and drawn in the next frame.
+This will introduce some flickering; however, it might still produce acceptable results.
+Another approach would be to project the frustum of the main camera into a high level of the shadow map.
+All pages intersected by this projection would then be marked.
+Since volumetric effects are only marched for the on-screen pixels, this would always guarantee the presence of the required pages.
+Because volumetric effects are often of low visual frequency, the shadow resolution required is also not high.
+As such, the frustum projection step might be skipped entirely, and an entire, high, level of each shadow map might always be rendered.
+This is especially viable for point lights and spot lights, as their highest levels cost only a fraction of the memory required for the lower ones.

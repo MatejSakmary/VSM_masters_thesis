@@ -1,0 +1,22 @@
+\begin{algorithm}
+\begin{small}
+\DontPrintSemicolon
+\SetArgSty{relax}
+\SetKw{In}{in}
+\SetKw{Is}{is}
+\SetKw{Not}{not}
+\Begin{
+    \For{dynamicTree \In dynamicTrees}{
+        PartitionTreeWithTree(dynamicTree.root, staticTree.root, staticTree.root.split)\;
+    }
+    \For{leaf, data \In associations}{
+        \If{leaf \Is \Not empty}{
+            data.trees += leaf\;
+        }
+        data.SwapLeaf(PartitionTrees(data.trees, AABB(data.trees), False)\;
+    }
+}
+\caption{Merging multiple dynamic trees into the static tree}
+\label{ALG:merge-multiple}
+\end{small}
+\end{algorithm}

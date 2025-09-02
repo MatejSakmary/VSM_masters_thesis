@@ -1,0 +1,51 @@
+\begin{lstlisting}[
+    caption=Shader performing clear of all newly allocated pages.,
+    language=HLSL,
+    escapechar=\%,
+    label={lst:clear_pages}
+]
+
+// SV_GroupThreadID.xy are the indices inside of each physical page.
+// SV_DispatchThreadID.z is the index of the allocation request.
+void main( 
+    uint3 svdtid : SV_DispatchThreadID,
+    uint3 svgid : SV_GroupID,
+    uint3 svgtid : SV_GroupThreadID
+    )
+{
+    AllocRequest request = allocation_requests[svdtid.z];
+    uint VPT_entry = 0;
+
+    // Only one thread will fetch the VPT entry.
+    if(WaveIsFirstLane())
+    {
+        if(request.point_spot)
+        {
+            // We are clearing a point or spotlight page.
+            VPT_entry = point_spot_VPTs[request.mip].get()[request.coords];
+        }
+        else 
+        {
+            // We are clearing a directional light source page.
+            VPT_entry = directional_VPTs.get()[request.coords];
+        }
+    }
+
+    // Broadcast the entry to all other threads in the wave.
+    VPT_entry = WaveBroadcastLaneAt(VPT_entry, 0);
+    
+    // If the page did not receive an allocation do nothing.
+    if(get_failed_alloc(VPT_entry)) { return; }
+
+    // Calculate the threads coordinates within PPT.
+    int2 memory_page_coords = MMT_coords_from_VPT_entry(VPT_entry);
+    // Start by calculating the top left corner of the page in PPT.
+    int2 PPT_corner_coords = memory_page_coords * VSM_PAGE_SIZE;
+    // Multiple work groups are clearing the same page.
+    int2 wg_offset = svgid.xy * CLEAR_PAGES_XY_DISPATCH;
+
+    // Write the cleared value.
+    uint2 PPT_coords = PPT_corner_coords + wg_offset + svgtid.xy;
+    PPT.get()[PPT_coords] = 0.0f;
+}
+\end{lstlisting}

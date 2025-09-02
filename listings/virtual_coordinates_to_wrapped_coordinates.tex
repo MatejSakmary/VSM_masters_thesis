@@ -1,0 +1,25 @@
+\begin{lstlisting}[
+    caption=Function used to convert from coordinates obtained by projecting by clipstack level light matrix into wrapped coordinates.,
+    language=HLSL,
+    escapechar=\%,
+    label={lst:virtual_to_wrapped}
+]
+
+int2 page_coords_virtual_to_wrapped(int2 virt_coords, int2 cliplevel_offset)
+{
+    // Make sure that the virtual page coordinates are in
+    // page table bounds to prevent erroneous wrapping .
+    int2 bounds = int2(0, VSM_PAGE_TABLE_RESOLUTION - 1);
+    bool not_in_lower = any(lessThan(virt_coords, bounds.x));
+    bool not_in_upper = any(greaterThan(virt_coords, bounds.y);
+    
+    if( not_in_lower || not_in_upper {
+        return int2(INVALID_COORDS);
+    }
+    
+    int2 offset_coords = virt_coords + cliplevel_offset;
+    int2 wrapped_coords = mod(offset_coords, VSM_PAGE_TABLE_RESOLUTION);
+        
+    return wrapped_coords;
+}
+\end{lstlisting}

@@ -1,0 +1,247 @@
+\PassOptionsToPackage{table,xcdraw}{xcolor}
+\documentclass[twoside]{ctuthesis}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%         Packages
+%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% {
+
+\usepackage{csquotes} % needed by babel
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{float}
+\usepackage{url}
+\usepackage{import}
+\usepackage{sourcecodepro}
+
+\usepackage[
+style=alphabetic,
+minalphanames=3,
+maxalphanames=3,
+maxbibnames=6,
+sorting=nyt,
+giveninits=true
+]{biblatex} % biblography
+\renewcommand*{\labelalphaothers}{}
+\addbibresource{thesis.bib}
+
+\usepackage[colorinlistoftodos]{todonotes} % todos
+
+%}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%         Setup
+%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% {
+
+\ctusetup{
+    xdoctype = M,
+    xfaculty = F3,
+    mainlanguage = english,
+    secondlanguage = czech,
+    titlelanguage = english,
+    title-english = {},
+    title-czech = {},
+    department-english = {Department of Computer Graphics and Interaction},
+    department-czech = {Katedra počítačové grafiky a interakce},
+    fieldofstudy-english = Open informatics,
+    fieldofstudy-czech = Otevřená informatika,
+    subfieldofstudy-english = Computer Graphics,
+    subfieldofstudy-czech = Počítačová grafika,
+    author = {Bc. Matěj Sakmary},
+    supervisor = {doc. Ing. Jiří Bittner Ph.D.},
+    supervisor-address = {Katedra počítačové grafiky a interakce, ČVUT FEL},
+    month = 5,
+    year = 2025,
+    specification-file = {docs/assignment_declaration_merged.pdf},
+    keywords-english = {Shadows, Shadow map, Shadow Mapping, Virtual, Virtual textures, Memory Paging, Meshlets, Mesh Shading, Sparse, Culling, Real Time Shadows, Point Light Shadows},
+    keywords-czech = {Stíny, Stínová mapa, Stínové mapování, Virtuální, Virtuální textury, Paměťové stránkování, Meshets, Mesh Shading, Sparse, Ořezávání, Stíny v reálném čase, Stíny bodových světel},
+    pkg-listings = true,
+    front-specification = true,
+}
+\ctuprocess
+
+% \graphicspath{ {./images/} }
+
+% \hypersetup{
+%   colorlinks   = true, %Colours links instead of ugly boxes
+%   urlcolor     = blue, %Colour for external hyperlinks
+%   linkcolor    = blue, %Colour of internal links
+%   citecolor   = red %Colour of citations
+% }
+
+% Custom commands
+% \newcommand{\textitbf}[1]{\textit{\textbf{#1}}}
+% \newcommand*{\fullref}[1]{\hyperref[{#1}]{\nameref*{#1} (\ref*{#1})}}
+% \renewcommand{\eqref}[1]{\hyperref[#1]{Eq.~\ref*{#1}}}
+% \newcommand{\figref}[1]{\hyperref[FIG:#1]{Figure~\ref*{FIG:#1}}}
+% \newcommand{\algref}[1]{\hyperref[ALG:#1]{Algorithm~\ref*{ALG:#1}}}
+% \newcommand{\chapref}[1]{\hyperref[CH:#1]{Chapter~\ref*{CH:#1}}}
+% \newcommand{\secref}[1]{\hyperref[SEC:#1]{Section~\ref*{SEC:#1}}}
+% \newcommand{\appref}[1]{\hyperref[APP:#1]{Appenix~\ref*{APP:#1}}}
+% \newcommand{\Olog}[2]{O(#1 \log{#2})}
+% \newcommand{\allbold}[1]{{\boldmath\textbf{#1}}}
+
+% \DeclareMathOperator*{\argmax}{arg\,max}
+% \DeclareMathOperator*{\argmin}{arg\,min}
+
+% }
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%         Preface
+%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% {
+
+\begin{abstract-english}
+In this work I present Virtual Shadow Maps (VSMs), a method for rendering shadow maps with greatly improved quality and memory efficiency compared to current methods.
+I separate logical address space from its physical backing by splitting each shadow map into a set of virtual pages.
+This achieves the appearance of a large contiguous memory without the need to reserve backing physical memory.
+For each frame, I find the set of visible pages by analyzing the depth buffer.
+Each visible page is assigned physical memory allocated from a designated memory pool.
+To efficiently fill visible pages with shadow map information, I utilize granular culling of the scene geometry.
+This is paired with caching of individual pages, which greatly reduces the number of pages that need to be filled each frame.
+I show that my implementation is well suited for multiple light sources of various types, including directional lights, point lights, and spotlights.
+Further, I show that this technique scales to an arbitrary number of cascades as only a fraction of virtual pages are visible and need to be backed each frame.
+The method can thus achieve any desired texel-to-pixel density at any distance with few wasted shadow texels.
+\end{abstract-english}
+
+\begin{abstract-czech}
+V této práci prezentuji Virtuální Stínové Mapy (VSMs), metodu pro vykreslování stínových map s výrazně lepší kvalitou a paměťovou efektivitou v porovnaní se současnými metodami.
+Metoda odděluje logický adresový prostor od jeho fyzické realizace rozdělením každé stínové mapy na sadu virtuálních stránek. 
+Tímto je dosaženo zdánlivě vělkého a souvislého paměťového prostoru bez nutnosti kompletně rezervovat fyzickou paměť.
+V každém snímku jsou nalezeny viditelné stránky pomocí analýzy hloubkové textury.
+Fyzická stránka z designované paměťi je poté přiřazena každé viditelné stránce.
+Pro efektivní vyplění viditelných stránek využívám granularní ořezávání geometrie scény.
+Toto je zkombinováno s ukládáním jednotlivých stránek, což výrazně snižuje počet stránek, které musí být v každém snímku vyplněné.
+Ukazuji, že moje implementace je vhodná pro libovolný počet světelných zrojů různých typů, včetně směrových světel, bodových světel a reflektorů. 
+Dále ukazuji, že tato technika škáluje na libovolný počet kaskád.
+Toto je způsobeno omezenou velikostí množiny viditelných stránek, které vyžadují přiřazenou fyzickou paměť.
+Tato metoda tedy může dosáhnout libovolné hustoty texelů na pixel v jakékoliv vzdálenosti s minimem vyplýtvaných stínových texelů.
+
+\end{abstract-czech}
+
+\begin{thanks}
+I would like to thank to everyone who supported me throughout the creation of this work.
+Specifically, I would like to doc. Ing. Jiří Bittner Ph.D., my supervisor, for offering advice and guidance throughout the whole process.
+I would also like to thank to Patrick Ahrens for his valuable insights and expertise which were invaluable during the algorithm's design.
+\end{thanks}
+
+\begin{declaration}
+I declare that the presented work was developed independently and that I have listed all sources of information used within it in accordance with the methodical instructions for observing the ethical principles in the preparation of university theses.
+\end{declaration}
+
+% }
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+%         Main text
+%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\begin{document}
+
+\maketitle
+
+\include{chapters/01_introduction}
+
+\include{chapters/02_virtual_shadow_maps}
+
+\include{chapters/03_implementation}
+
+\include{chapters/04_results_and_discussion}
+
+\include{chapters/05_conclusion_and_future_work}
+
+\printbibliography
+
+\appendix
+
+\chapter{Attachment List}
+In this Appendix, I describe the structure of the attached application source code. 
+Attached is the code for the entire framework.
+The entirety of the framework was not developed by me. 
+However, the parts relevant to VSMs were uniquely written by me.
+As such, I will only describe the parts of the structure that are relevant to this work.
+
+\begin{itemize}
+   \item \textbf{build} - This folder will be generated by the build process and will contain the resulting binaries.
+   \item \textbf{deps} - This folder contains all the external libraries utilized by the implementation.
+   \item \textbf{cmake} - Contains files relevant to the CMake build system.
+   \item \textbf{media} - Contains various snapshots taken from the implementation.
+   \item \textbf{settings} - Used to store the default settings used by the implementation.
+   \begin{itemize}
+     \item \textbf{camera} - Stores keyframes of the paths used when obtaining the results.
+     \item \textbf{sky} - Stores the default configuration of the procedural sky used by the framework.
+   \end{itemize}
+   \item \textbf{src} - contains the entire source code of the framework.
+   \begin{itemize}
+     \item \textbf{multithreading} - source files relevant to the thread-pool used to load the scene.
+     \item \textbf{rendering} - source files related to rendering.
+     \begin{itemize}
+         \item \textbf{virtual\_shadow\_maps} - Contains source files of shaders for individual steps, as well as all CPU side setup required in order to run the algorithm.
+     \end{itemize}
+     \item \textbf{scene} - source files handling the loading of scene and processing of geometry.
+     \item \textbf{shader\_lib} - standalone contextless files used by shader code. 
+     \begin{itemize}
+         \item \textbf{vsm\_sampling.hlsl} - Source file containing code related to sampling of VSMs. 
+         \item \textbf{vsm\_util.hlsl} - source file containing various VSM helper functions.
+     \end{itemize}
+     \item \textbf{shader\_shared} - code that is shared between the CPU and GPU Code.
+     \begin{itemize}
+         \item \textbf{vsm\_shared.hlsl} - file that is shared between CPU and GPU which provides the configuration for VSMs and the declaration of shared structures.
+     \end{itemize}
+     \item \textbf{ui} - souce files relating to the ui of the framework.
+   \end{itemize}
+\end{itemize}
+
+\cleardoublepage
+
+\chapter{Manual}\label{APP:readme}
+The framework that I used uses Cmake to build the entire application.
+All dependencies are managed by vcpkg.
+When vcpkg is not present in the system, it will automatically be downloaded into the project.
+The application was developed using vscode with the cmake extension, which is the recommended way of building this project.
+When using this step, the provided cmake configuration should automatically be detected.
+
+When building the application manually through the command line, the standard CMake process should also work:
+\begin{enumerate}
+    \item Go to the root directory.
+    \item From the command line call \textbf{cmake --preset=<specify preset here>} to configure and generate cmake files.
+    \item \t To list all available presets, call \textbf{cmake --list-presets}.
+    \item From the command line, call \textbf{cmake --build --preset=<specify build preset here>} to build the application.
+    \item \t To list all available build presets, call \textbf{cmake --build --list-presets}.
+\end{enumerate}
+
+The MSVC compiler with version 19.42.34433.0 and Cmake with version 3.29 were used to build the application.
+
+\subsection{Controls}
+The application operates in two modes.
+The first is the control mode.
+This is the mode in which the application is initially in.
+It is used to control the user interface of the application.
+
+The second mode is the interactive mode which locks the camera and allows the user to fly through the scene.
+This mode is entered and exited by pressing the ESC key.
+The control scheme in this mode is slightly different:
+\begin{itemize}
+    \item WASD  move forward, left, back and right, respectively.
+    \item SPACE  increase altitude.
+    \item ALT  decrease altitude.
+    \item SHIFT to increase the flying speed
+\end{itemize}
+In addition to this, the cursor is disabled in the fly-through mode, and the user can control the view direction with the usage of mouse. 
+
+A new scene can be opened by navigating through the \textbf{File} menu in the top left corner.
+Similarly, individual widgets controlling the behavior of the entire application can be opened from the Widgets section.
+\cleardoublepage
+
+\end{document}

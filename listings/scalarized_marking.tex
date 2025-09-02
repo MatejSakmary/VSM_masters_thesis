@@ -1,0 +1,52 @@
+\begin{lstlisting}[
+    caption=Scalarized function used to process marked pages.,
+    language=HLSL,
+    escapechar=\%,
+    label={lst:scalarized_marking}
+]
+
+// SV_DispatchThreadID.xy are the coordinates of the processed pixel.
+void main(uint3 svdtid : SV_DispatchThreadID)
+{
+    uint4 point_light_mask = query_lights(world_pos);
+    Footprint ws_footprint = unproject(depth, normal);
+    
+    // Loop through all lights.
+    while (any(point_light_mask != uint4(0)))
+    {
+        // Obtain the next light in the mask.
+        // Also modifies the mask.
+        uint light_idx = extract_light(point_light_mask);
+
+        // Obtain the VPT coordinates from the footprint.
+        int4 VPT_coords = project_into_light( light_idx, ws_footprint );
+
+        bool thread_active = true;
+        bool first_to_see = false;
+
+        // Scalarization loop.
+        while(thread_active)
+        {
+            // Obtain the coordinates of the first active thread.
+            const int4 sg_uniform_coords = WaveReadLaneFirst(VPT_coords);
+
+            // All threads with the same page enter.
+            if(all(equal(sg_uniform_coords, VPT_coords)))
+            {
+                // Only one thread will process the marked page.
+                if(WaveIsFirstLane()) { first_to_see = true; }
+                
+                // The page for active threads has been processed.
+                // These threads can exit the loop.
+                thread_active = false;
+            }
+        }
+
+        // One thread per page performs the processing.
+        if(first_to_see)
+        { 
+            process_marked_page(VPT_coords);
+        }
+    }
+}
+\end{lstlisting}

@@ -1,0 +1,41 @@
+\begin{lstlisting}[
+    caption=Function used to free invalidated pages.,
+    language=HLSL,
+    escapechar=\%,
+    label={lst:wrapped_invalidation}
+]
+
+// SV_DispatchThreadID.xy are the coordinates inside the VPT page
+// SV_DispatchThreadID.z is the array level index
+void main(uint3 svdtid : SV_DispatchThreadID)
+{
+    const int2 clear_offset = wrapped_pages_info[svdtid.z].clear_offset;
+
+    int2 max_bounds = int2(
+        VSM_PAGE_TABLE_RESOLUTION + (clear_offset.x - 1),
+        VSM_PAGE_TABLE_RESOLUTION + (clear_offset.y - 1));
+
+    bool invalid = false;
+    invalid |= (clear_offset.x > 0) && (svdtid.x < clear_offset.x);
+    invalid |= (clear_offset.y > 0) && (svdtid.y < clear_offset.y);
+    invalid |= (clear_offset.x < 0) && (svdtid.x > max_bounds.x);
+    invalid |= (clear_offset.y < 0) && (svdtid.y > max_bounds.y);
+
+    const int3 wrapped_coords =
+        page_coords_virtual_to_wrapped(
+            vsm_page_coords.xy,
+            vsm_settings.clip_offsets[svdtid.z]
+        );
+ 
+    if(outside_new_window  || (vsm_settings.sun_moved != 0u))
+    {
+        uint vsm_page_entry = virtual_page_table.get()[wrapped_coords];
+        if(get_is_allocated(vsm_page_entry))
+        {
+            int2 MMT_coords = MMT_coords_from_entry(wrapped_coords);
+            meta_memory_texture.get()[MMT_coords] = 0u;
+            virtual_page_texture.get()[vsm_wrapped_page_coords] = 0u;
+        }
+    }
+}
+\end{lstlisting}

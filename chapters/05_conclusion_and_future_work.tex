@@ -1,0 +1,24 @@
+\chapter{Conclusion and Future Work}\label{sec:conclusion}
+In this work, I have presented an efficient method for rendering shadow maps called Virtual Shadow Maps.
+By separating the shadow map from the physical storage, I achieved a significant reduction in consumed memory and improved performance.
+I described the complexities of implementing the individual steps of the algorithm to allow for the fastest and best quality results.
+I showed that our method scales well for many light sources and generalizes to various light types, allowing for a unified approach.
+This is an improvement over existing methods that solve only a specific part of the problem.
+I have described how our method utilizes a specialized scene representation scheme to allow for highly efficient culling.
+Finally, I have shown the results obtained by my implementation.
+I have analyzed the quality of the resulting shadow maps compared to a reference obtained by ray tracing.
+In addition, I have also provided detailed performance metrics for multiple configurations and various scenes.
+
+To further improve the performance of the Marking Pass, the hardware capabilities of modern GPUs could be utilized to perform the marking step for us.
+Modern graphics APIs expose functionality called Sampler Feedback, which allows for capturing and recording texture sampling information and location.
+This could be used to project the pixel into the shadow map.
+As projection is the most costly operation of the marking pass, this could significantly increase the performance.
+
+Next, sparse (or tiled) resources in graphic APIs are a promising choice for VSMs.
+Currently, the API for sparse resources does not allow for an indirect GPU-driven approach.
+Backing individual pages would require GPU read-back; however, I believe these issues can be negated by a clever approach.
+
+Finally, combining VSMs with Ray Tracing approaches could promise a further performance increase for scenes with enough complexity.
+Instead of rasterizing each page, the GPU hardware could be used to trace a single ray for each texel of every page.
+The VSM would then serve as a sort of cache for individual rays.
+This could especially be useful for directional light sources in scenes with large amounts of overdraw.

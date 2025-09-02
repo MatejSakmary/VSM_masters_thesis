@@ -1,0 +1,38 @@
+\begin{lstlisting}[
+    caption=Scalarized function used to write classified pages into a buffer.,
+    language=HLSL,
+    escapechar=\%,
+    label={lst:scalarized_classification}
+]
+
+void write_classified_pages(
+    bool condition,
+    int2 PPT_coords,
+    Data buffer )
+{
+    // Returns the number of threads with index
+    // lower than current thread with condition set to true.
+    const uint local_index = WavePrefixSum(condition);
+
+    uint allocation_offset = 0;
+    
+    // Last thread allocates space for all threads.
+    if(WaveGetLaneIndex() == 31)
+    {
+        // Add this threads result to the exclusive sum.
+        uint page_count = local_index + uint(condition);
+
+        allocation_offset = InterlockedAdd(buffer.counter, page_count);
+    }
+
+    // All threads read value from last thread.
+    allocation_offset = WaveBroadcastLaneAt(allocation_offset, 31);
+
+    // Each thread writes data to its own spot determined by the
+    // order obtained before.
+    if(condition)
+    {
+        buffer.data[allocation_offset + local_index] = PPT_coords;
+    }
+}
+\end{lstlisting}
